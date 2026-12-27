@@ -61,16 +61,15 @@ export class UI {
   dom_preview_plane_height_label: HTMLElement | null = null
   dom_preview_plane_setting_container: HTMLElement | null = null
 
-  // arm plane controls
-  dom_use_arm_plane_container: HTMLElement | null = null
-  dom_arm_plane_checkbox: HTMLInputElement | null = null
-  dom_arm_plane_offset_input: HTMLInputElement | null = null
-  dom_arm_plane_offset_label: HTMLElement | null = null
-  dom_arm_plane_setting_container: HTMLElement | null = null
+  dom_model_pose_instructions: HTMLElement | null = null
 
+  dom_weight_paint_step_tools: HTMLElement | null = null
+  dom_enable_weight_paint_step: HTMLInputElement | null = null
   dom_skinned_mesh_tools: HTMLElement | null = null
   dom_skinned_mesh_animation_tools: HTMLElement | null = null
   dom_back_to_edit_skeleton_button: HTMLButtonElement | null = null
+  dom_back_to_edit_skeleton_from_weight_paint_button: HTMLButtonElement | null = null
+  dom_continue_to_animations_button: HTMLButtonElement | null = null
   dom_back_to_load_skeleton_button: HTMLButtonElement | null = null
   dom_back_to_load_model_button: HTMLButtonElement | null = null
   dom_enable_skin_debugging: HTMLInputElement | null = null
@@ -123,6 +122,7 @@ export class UI {
   dom_settings_dropdown_content: HTMLElement | null = null
   dom_light_intensity_input: HTMLInputElement | null = null
   dom_turntable_speed_input: HTMLInputElement | null = null
+  dom_bone_opacity_input: HTMLInputElement | null = null
   dom_floor_grid_toggle: HTMLInputElement | null = null
   dom_solid_background_toggle: HTMLInputElement | null = null
 
@@ -137,7 +137,16 @@ export class UI {
     return UI.instance
   }
 
-  private initialize_dom_elements (): void {
+  /**
+   * (Re)binds every DOM element reference on the singleton.
+   *
+   * Public and idempotent so callers can refresh after injecting shared HTML fragments.
+   * A module can create the UI instance before the shared markup exists (for example a
+   * field initializer such as `props_manager = new PropsManager()` runs before
+   * Mesh2MotionEngine populates the shared mounts), which leaves references such as the
+   * arm-extension inputs pointing at null. Those controls then silently bind no listeners.
+   */
+  public initialize_dom_elements (): void {
     // grab all UI Elements from page that we need to interact with
     this.dom_current_step_element = document.querySelector('#current-step-label')
 
@@ -195,12 +204,7 @@ export class UI {
     this.dom_preview_plane_height_label = document.querySelector('#preview-plane-height-label')
     this.dom_preview_plane_setting_container = document.querySelector('#preview-plane-setting-container')
 
-    // arm plane controls
-    this.dom_use_arm_plane_container = document.querySelector('#use-arm-plane-container')
-    this.dom_arm_plane_checkbox = document.querySelector('#arm-plane-checkbox')
-    this.dom_arm_plane_offset_input = document.querySelector('#arm-plane-offset-input')
-    this.dom_arm_plane_offset_label = document.querySelector('#arm-plane-offset-label')
-    this.dom_arm_plane_setting_container = document.querySelector('#arm-plane-setting-container')
+    this.dom_model_pose_instructions = document.querySelector('#model-pose-instructions')
 
     this.dom_bind_pose_button = document.querySelector('#action_bind_pose')
     // this.dom_scale_skeleton_input_box = document.querySelector('#scale-input')
@@ -213,11 +217,17 @@ export class UI {
     this.dom_scale_skeleton_percentage_display = document.querySelector('#scale-skeleton-percentage-display')
     this.dom_scale_skeleton_controls = document.querySelector('#scale-skeleton-controls')
 
+    // UI controls for the optional weight painting step
+    this.dom_weight_paint_step_tools = document.querySelector('#weight-paint-step-tools')
+    this.dom_enable_weight_paint_step = document.querySelector('#enable-weight-paint-step')
+
     // UI controls for working with skinned mesh
     this.dom_skinned_mesh_tools = document.querySelector('#skinned-step-tools')
     this.dom_skinned_mesh_animation_tools = document.querySelector('#skinned-step-animation-export-options')
 
     this.dom_back_to_edit_skeleton_button = document.querySelector('#action_back_to_edit_skeleton')
+    this.dom_back_to_edit_skeleton_from_weight_paint_button = document.querySelector('#action_back_to_edit_skeleton_from_weight_paint')
+    this.dom_continue_to_animations_button = document.querySelector('#action_continue_to_animations')
     this.dom_back_to_load_skeleton_button = document.querySelector('#action_back_to_load_skeleton')
     this.dom_back_to_load_model_button = document.querySelector('#action_back_to_load_model')
 
@@ -262,6 +272,7 @@ export class UI {
     this.dom_settings_dropdown_content = document.querySelector('#settings-dropdown-content')
     this.dom_light_intensity_input = document.querySelector('#light-intensity-input')
     this.dom_turntable_speed_input = document.querySelector('#turntable-speed-input')
+    this.dom_bone_opacity_input = document.querySelector('#bone-opacity-input')
     this.dom_floor_grid_toggle = document.querySelector('#floor-grid-toggle')
     this.dom_solid_background_toggle = document.querySelector('#solid-background-toggle')
 
@@ -284,6 +295,9 @@ export class UI {
     }
     if (this.dom_skeleton_edit_tools != null) {
       this.dom_skeleton_edit_tools.style.display = 'none'
+    }
+    if (this.dom_weight_paint_step_tools != null) {
+      this.dom_weight_paint_step_tools.style.display = 'none'
     }
     if (this.dom_skinned_mesh_tools != null) {
       this.dom_skinned_mesh_tools.style.display = 'none'

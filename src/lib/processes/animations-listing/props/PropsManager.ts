@@ -2,11 +2,15 @@ import { type Euler, Matrix4, Mesh, Quaternion, type Bone, type Object3D, type S
 import { SkeletonType } from '../../../enums/SkeletonType.ts'
 import { PropCatalog } from './PropCatalog.ts'
 import { PropSide } from './PropSide.ts'
-import { PropType } from './PropType.ts'
-import { type PropSelection } from './PropSelection.ts'
+import { NO_PROP, type PropId } from './PropId.ts'
+import { type PropSelection } from './interfaces/PropSelection'
 import { PropsPanel } from './PropsPanel.ts'
 import { HandBoneResolver } from './HandBoneResolver.ts'
 import { PROP_USER_DATA_KEY } from './PropsExportFilter.ts'
+
+export type HandBoneLookup = (skeleton: Skeleton, side: PropSide) => Bone | null
+
+const default_hand_bone_lookup: HandBoneLookup = (skeleton, side) => HandBoneResolver.resolve(skeleton, side)
 
 interface HandGripFrame {
   local_down: Vector3
@@ -31,7 +35,7 @@ export function mount_scale (side: PropSide, size_factor: number): Vector3 {
  */
 export class PropsManager extends EventTarget {
   private readonly panel: PropsPanel = new PropsPanel()
-  private selection: PropSelection = { left: PropType.None, right: PropType.None }
+  private selection: PropSelection = { left: NO_PROP, right: NO_PROP }
   private skeleton_type: SkeletonType = SkeletonType.None
   private skeleton_scale: number = 1.0
   private target_skinned_meshes: SkinnedMesh[] = []
@@ -39,6 +43,7 @@ export class PropsManager extends EventTarget {
   private readonly grip_frames = new Map<Bone, HandGripFrame>()
   private added_event_listeners: boolean = false
   private attachment_generation: number = 0
+  private resolve_hand_bone: HandBoneLookup = default_hand_bone_lookup
 
   public begin (skeleton_type: SkeletonType, skeleton_scale: number): void {
     this.panel.initialize()
@@ -56,7 +61,7 @@ export class PropsManager extends EventTarget {
 
     const is_supported = PropCatalog.is_supported_skeleton(skeleton_type)
     if (!is_supported) {
-      this.selection = { left: PropType.None, right: PropType.None }
+      this.selection = { left: NO_PROP, right: NO_PROP }
       this.panel.set_selection(this.selection)
     }
 
@@ -64,8 +69,9 @@ export class PropsManager extends EventTarget {
   }
 
   // meshes must still be in their rest pose here, since the grip frames are captured from it
-  public attach_to_skinned_meshes (skinned_meshes: SkinnedMesh[]): void {
+  public attach_to_skinned_meshes (skinned_meshes: SkinnedMesh[], resolve_hand_bone: HandBoneLookup = default_hand_bone_lookup): void {
     this.target_skinned_meshes = skinned_meshes
+    this.resolve_hand_bone = resolve_hand_bone
     this.capture_grip_frames()
     this.refresh_attached_props()
   }
@@ -81,12 +87,17 @@ export class PropsManager extends EventTarget {
     this.target_skinned_meshes = []
   }
 
+  public end (): void {
+    this.detach_all()
+    this.panel.set_visible(false)
+  }
+
   private capture_grip_frames (): void {
     this.grip_frames.clear()
 
     this.unique_skeletons().forEach((skeleton) => {
       Object.values(PropSide).forEach((side) => {
-        const hand_bone = HandBoneResolver.resolve(skeleton, side)
+        const hand_bone = this.resolve_hand_bone(skeleton, side)
         if (hand_bone !== null) {
           this.grip_frames.set(hand_bone, this.compute_grip_frame(hand_bone))
         }
@@ -115,25 +126,25 @@ export class PropsManager extends EventTarget {
     const skeletons = this.unique_skeletons()
 
     Object.values(PropSide).forEach((side) => {
-      const prop_type = side === PropSide.Left ? this.selection.left : this.selection.right
+      const prop_id = side === PropSide.Left ? this.selection.left : this.selection.right
       let found_hand_bone = false
 
       skeletons.forEach((skeleton) => {
-        const hand_bone = HandBoneResolver.resolve(skeleton, side)
+        const hand_bone = this.resolve_hand_bone(skeleton, side)
         if (hand_bone === null) {
           return
         }
 
         found_hand_bone = true
-        void this.attach_prop(prop_type, side, hand_bone, generation)
+        void this.attach_prop(prop_id, side, hand_bone, generation)
       })
 
       this.panel.set_side_enabled(side, skeletons.length === 0 || found_hand_bone)
     })
   }
 
-  private async attach_prop (prop_type: PropType, side: PropSide, hand_bone: Bone, generation: number): Promise<void> {
-    const definition = PropCatalog.find(prop_type)
+  private async attach_prop (prop_id: PropId, side: PropSide, hand_bone: Bone, generation: number): Promise<void> {
+    const definition = PropCatalog.find(prop_id)
     if (definition === undefined) {
       return
     }
@@ -153,7 +164,7 @@ export class PropsManager extends EventTarget {
       return
     }
 
-    prop_object.name = `prop_${prop_type}_${side}`
+    prop_object.name = `prop_${prop_id}_${side}`
     prop_object.userData[PROP_USER_DATA_KEY] = true
 
     // keep the prop the same world size no matter how the hand bone is scaled

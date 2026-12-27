@@ -3,3 +3,4 @@ dist/**
 dist_desktop/**
 src-tauri/target/**
 *.exe
+.wrangler/

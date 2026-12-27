@@ -1,17 +1,7 @@
 import { type Scene, Group, Matrix4, Skeleton, Vector3, Quaternion, type SkinnedMesh, type Bone, type Object3D } from 'three'
 import { ModalDialog } from '../lib/ModalDialog.ts'
-
-export interface TrackNameParts {
-  bone_name: string
-  property: string
-}
-
-/** A single bone's local transform, captured while the skeleton is known to be at rest. */
-export interface BoneRestTransform {
-  position: Vector3
-  quaternion: Quaternion
-  scale: Vector3
-}
+import { type TrackNameParts } from './interfaces/TrackNameParts'
+import { type BoneRestTransform } from './interfaces/BoneRestTransform'
 
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class
 export class RetargetUtils {
@@ -56,6 +46,10 @@ export class RetargetUtils {
    * armature node's own transform, so the armature scale/rotation gets applied a
    * second time on the next updateMatrixWorld (e.g. an armature with scale 0.01
    * makes the model render at 1/100th the size the bounding box reports).
+   *
+   * Only safe right after load, before StepLoadTargetModel applies its import scale. After
+   * that, the bones absorb the inverse of that scale and the model blows up. Use
+   * AnimationRetargetService.reset_target_to_rest_pose for the retarget target instead.
    */
   static reset_skinned_mesh_to_rest_pose (skinned_meshes_group: Object3D): void {
     // ensure non-bone parent (armature) world matrices are current
@@ -106,6 +100,56 @@ export class RetargetUtils {
       quaternion: bone.quaternion.clone(),
       scale: bone.scale.clone()
     }))
+  }
+
+  /**
+   * Recover the rest pose of a skinned mesh's skeleton from its bind matrices, without
+   * touching the live bones. For skeletons that may already be mid-animation, where
+   * capture_bone_rest_transforms is too late.
+   *
+   * At rest, skinning is the identity, which pins each bone's world matrix to
+   * meshWorld * bindMatrix^-1 * boneInverse^-1 (attached bind mode). Root bones are then
+   * divided by whatever their non-bone parent currently is, so a mesh that was moved or
+   * scaled after binding still comes out right.
+   */
+  static capture_bind_pose_rest_transforms (skinned_mesh: SkinnedMesh): BoneRestTransform[] {
+    const skeleton: Skeleton = skinned_mesh.skeleton
+    skinned_mesh.updateWorldMatrix(true, false)
+
+    // bindMatrixInverse can't be used here: in attached mode three.js overwrites it with the
+    // mesh's current inverse world every frame, so invert bindMatrix itself
+    const bind_space_to_world = new Matrix4()
+    if (skinned_mesh.bindMode === 'attached') {
+      bind_space_to_world.copy(skinned_mesh.matrixWorld).multiply(skinned_mesh.bindMatrix.clone().invert())
+    }
+
+    const rest_world_matrices: Matrix4[] = skeleton.boneInverses.map((bone_inverse) =>
+      bind_space_to_world.clone().multiply(bone_inverse.clone().invert()))
+
+    const parent_inverse = new Matrix4()
+    const local = new Matrix4()
+
+    return skeleton.bones.map((bone, index) => {
+      const parent_index: number = bone.parent !== null ? skeleton.bones.indexOf(bone.parent as Bone) : -1
+      if (parent_index !== -1) {
+        parent_inverse.copy(rest_world_matrices[parent_index]).invert()
+      } else if (bone.parent !== null) {
+        bone.parent.updateWorldMatrix(true, false)
+        parent_inverse.copy(bone.parent.matrixWorld).invert()
+      } else {
+        parent_inverse.identity()
+      }
+
+      local.copy(parent_inverse).multiply(rest_world_matrices[index])
+
+      const rest_transform: BoneRestTransform = {
+        position: new Vector3(),
+        quaternion: new Quaternion(),
+        scale: new Vector3()
+      }
+      local.decompose(rest_transform.position, rest_transform.quaternion, rest_transform.scale)
+      return rest_transform
+    })
   }
 
   /**

@@ -14,9 +14,9 @@
   --nav-background: #1c3445;
   --nav-active-item-bg: #4f6074;
   
-  --button-primary-bg: rgb(175, 58, 190);
-  --button-alternate-bg: rgba(175, 58, 190, 0.521);
-  --button-shadow-color: rgba(65, 48, 124, 0.705);
+  --button-primary-bg: rgb(78, 132, 225);
+  --button-alternate-bg: rgba(78, 132, 225, 0.521);
+  --button-shadow-color: rgba(40, 64, 140, 0.705);
 
   --current-step-indicator: rgb(20, 43, 59);
 
@@ -96,13 +96,18 @@ nav .active-nav-item, nav a:hover {
 /* this was just a star (*) selector, but dark reader extension cannot parse that and crashes 
  It really just targets text related elements, so just use those instead
 */
-html, body, li, p, div, span, label, input, 
+html, body, li, p, div, span, label, input,
 h1, h2, h3, h4, h5, h6, input, button, select {
     color: var(--text-primary);
     font-family: 'Jost', sans-serif;
     font-size: 14px;
     font-weight: 400;
     display: inline-block;
+}
+
+/* the display rule above otherwise overrides the browser's [hidden] rule */
+[hidden] {
+    display: none !important;
 }
 
 div, p {
@@ -151,7 +156,7 @@ div, p {
 }
 
 #animation-listing-count {
-    color: var(--text-alternate)
+    color: var(--text-primary)
 }
 
 /* indicator on download buton with how many are selected */
@@ -216,6 +221,7 @@ input[type="text"] {
     background-color: var(--bg-primary);
     border: 1px solid var(--bg-tertiary);
     color: var(--text-primary);
+    font-size: 1rem;
 }
 input[type="text"]::placeholder {
     color: var(--text-primary);
@@ -262,6 +268,92 @@ button.secondary-button.play:hover {
     border: 1px solid var(--text-primary);
     transition: all 0.4s ease;
     transform: scale(1.0);
+}
+
+/* icon-only bone picker in the weight painting step */
+#weight-paint-step-pick-bone {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.35rem 0.75rem;
+}
+
+#weight-paint-step-pick-bone[aria-pressed="true"] {
+    outline: 2px solid var(--button-primary-bg);
+    outline-offset: 1px;
+}
+
+/* fixed-size, hairline brush outline shown while painting weights */
+#weight-paint-brush-cursor {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 48px;
+    height: 48px;
+    border: 2px solid rgba(255, 255, 255, 0.95);
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45);
+    box-sizing: border-box;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    display: none;
+    z-index: 20;
+}
+
+.weight-paint-tools-heading {
+
+    color: var(--text-secondary);
+}
+
+.weight-paint-bone-name {
+    flex: 1;
+    min-width: 0;
+}
+
+.weight-paint-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.weight-paint-slider-row label {
+    flex: 0 0 auto;
+}
+
+.weight-paint-slider-row input[type="range"] {
+    flex: 1;
+    min-width: 0;
+}
+
+.weight-paint-slider-row span {
+    width: 3.5rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.weight-paint-animation-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.weight-paint-animation-button {
+    background: var(--bg-alternate);
+    color: var(--text-primary);
+    border: 1px solid var(--bg-tertiary);
+    border-radius: 0.25rem;
+    padding: 0.35rem 0.6rem;
+    cursor: pointer;
+    font-size: 0.9rem;
+}
+
+.weight-paint-animation-button:hover {
+    border-color: var(--text-primary);
+}
+
+.weight-paint-animation-button.active {
+    background: var(--button-primary-bg);
+    border-color: var(--button-primary-bg);
 }
 
 button.no-style-button {
@@ -351,7 +443,8 @@ button:disabled {
 }
 
 .download-combo #export-button,
-.download-combo #export-retargeting-button {
+.download-combo #export-retargeting-button,
+.download-combo #export-composer-button {
     margin-right: 0;
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
@@ -396,6 +489,20 @@ button:disabled {
     box-shadow: 0 6px 14px rgba(0, 0, 0, 0.25);
 }
 
+/* light theme: white panel, selected options keep the normal text color */
+[data-theme="light"] .download-settings-panel {
+    background: white;
+}
+
+[data-theme="light"] .download-settings-panel .toggle input:checked + label {
+    background-color: color-mix(in srgb, var(--radio-button-group-bg) 45%, white);
+}
+
+[data-theme="light"] .download-settings-panel .toggle input:checked + label,
+[data-theme="light"] .download-settings-panel .toggle input:checked + label::before {
+    color: var(--text-primary);
+}
+
 .download-settings-panel[hidden] {
     display: none;
 }
@@ -408,7 +515,7 @@ button:disabled {
 }
 
 .download-settings-label {
-    color: var(--text-alternate);
+    color: var(--text-primary);
     font-size: 1.0rem;
     white-space: pre; /* no line breaks */
 }
@@ -497,10 +604,80 @@ option {
     font-size: 20px;
 }
 
-#load-model-tools, #load-skeleton-tools, #transform-controls, #skeleton-step-actions {
+#load-model-tools, #load-skeleton-tools, #transform-controls, #skeleton-step-actions, #weight-paint-step-tools {
     display: flex;
     flex-direction: column;
     row-gap: 0.4rem;
+}
+
+#model-drop-zone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 1.5rem 1rem;
+    border: 2px dashed var(--text-alternate);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--bg-alternate) 60%, transparent);
+    cursor: pointer;
+    text-align: center;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+#model-drop-zone:hover,
+#model-drop-zone.drag-over {
+    border-color: var(--button-primary-bg);
+    background: var(--bg-alternate);
+}
+
+/* keep child elements from firing their own dragleave events while hovering over the zone */
+#model-drop-zone.drag-over * {
+    pointer-events: none;
+}
+
+#model-drop-zone {
+    font-size: 1.15rem;
+}
+
+#model-drop-zone .model-drop-zone-subtext {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    color: var(--text-primary);
+}
+
+#model-pose-instructions {
+    background-color: var(--bg-alternate);
+    border-left: 4px solid var(--button-primary-bg);
+    padding: 0.75rem 1rem;
+    margin-top: 0.5rem;
+
+    /* keep the panel at its normal width. the undo/redo buttons are positioned against it */
+    max-width: 260px;
+    box-sizing: border-box;
+}
+
+#model-pose-instructions p {
+    margin: 0 0 0.5rem 0;
+}
+
+#model-pose-instructions .model-pose-instructions-heading {
+    font-size: 1.1rem;
+    cursor: pointer;
+}
+
+#model-pose-instructions[open] .model-pose-instructions-heading {
+    margin-bottom: 0.5rem;
+}
+
+#model-pose-instructions ol {
+    margin: 0;
+    padding-left: 1.25rem;
+}
+
+#model-pose-instructions li {
+    display: list-item;
+    margin-bottom: 0.25rem;
 }
 
 #tool-panel {
@@ -551,6 +728,25 @@ option {
     align-items: center; 
     justify-content: space-between;
     margin-bottom: 0.5rem;
+}
+
+/* keep the tag button next to the Select All button instead of centered */
+#animation-tag-filter-button {
+    margin-right: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.5em 0.8em;
+}
+
+/* outline the tag button while a tag filter is applied */
+#animation-tag-filter-button.active {
+    outline: 1px solid var(--text-primary);
+}
+
+#animation-tag-filter-count {
+    font-size: 0.9rem;
+    line-height: 1;
 }
 
 
@@ -649,8 +845,11 @@ option {
 
 .anim-row-checkbox .anim-preview-label {
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow-wrap: anywhere;
 }
 
 .anim-mirror-segmented {
@@ -799,7 +998,6 @@ input[type="file"] {
     width: 20px; /* Increase checkbox size */
     height: 20px;
     cursor: pointer;
-    accent-color: var(--text-alternate);
 }
 
 .styled-checkbox label {
@@ -817,7 +1015,7 @@ input[type="file"] {
 }
 
 .pill-switch-label {
-    color: var(--text-alternate);
+    color: var(--text-primary);
     font-size: 0.95rem;
     padding: 0;
 }
@@ -886,7 +1084,7 @@ input[type="file"] {
 
 #selected-bone-overlay .selected-bone-overlay-label {
     font-size: 70%;
-    color: var(--text-alternate);
+    color: var(--text-primary);
     margin:0;
     padding:0;
 }
@@ -1002,7 +1200,7 @@ div.modal-dialog-body p.survey-thank-you {
     left: 0;
     padding: 0.5rem 0.7rem;
     font-size: 0.8rem;
-    color: var(--text-alternate);
+    color: var(--text-primary);
 }
 
 /* loading progress bar for animations */
@@ -1058,10 +1256,20 @@ div.modal-dialog-body p.survey-thank-you {
     height: var(--navigation-icon-size);
 }
 
+#nav-support-mesh2motion {
+    font-size: 1.5rem;
+}
+
 
 /* Skeleton Template Image Styles */
 .skeleton-template-image-clickable {
-  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  cursor: pointer;
   transition: border 0.2s ease;
   border: 2px solid transparent;
   border-radius: 4px;
@@ -1072,12 +1280,8 @@ div.modal-dialog-body p.survey-thank-you {
 }
 
 .skeleton-template-image-preview {
-    position: absolute;
-    bottom: 8px;
-    right: 8px;
-    background: rgb(0 0 0 / 26%);
     border-radius: 4px;
-    padding: 6px;
+    padding: 4px;
 }
 
 /* custom message for our desktop application since we will

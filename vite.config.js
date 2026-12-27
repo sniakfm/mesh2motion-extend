@@ -1,6 +1,7 @@
 import { resolve } from 'path'
 import { defineConfig } from 'vite'
 import glsl from 'vite-plugin-glsl' // allows us to use external shaders files to be imported into our materials
+import { static_api_plugin } from './src/api/vite-plugin-static-api'
 
 const is_code_sandbox = 'SANDBOX_URL' in process.env || 'CODESANDBOX_HOST' in process.env
 
@@ -9,8 +10,11 @@ export default defineConfig({
   publicDir: '../static/',
   base: './',
   define: {
-    // expose all Cloudflare environment variables to client from window object
-    PROCESS_ENV: JSON.stringify(process.env || 'unknown')
+    // Allowlist only: this is inlined into the public bundle, and the CI env holds secrets (CLOUDFLARE_API_TOKEN).
+    PROCESS_ENV: JSON.stringify({
+      WORKERS_CI_COMMIT_SHA: process.env.WORKERS_CI_COMMIT_SHA,
+      WORKERS_CI_BRANCH: process.env.WORKERS_CI_BRANCH
+    })
   },
   server:
     {
@@ -20,18 +24,23 @@ export default defineConfig({
   build:
     {
       outDir: '../dist',
+      // bundled JS/CSS go here instead of the default 'assets', which is the asset library folder in static/
+      assetsDir: 'bundle',
       emptyOutDir: true,
       sourcemap: true,
       rollupOptions: {
         input: {
           main: resolve(__dirname, 'src/index.html'),
           create: resolve(__dirname, 'src/create.html'),
-          retarget: resolve(__dirname, 'src/retarget/index.html')
+          retarget: resolve(__dirname, 'src/retarget/index.html'),
+          composer: resolve(__dirname, 'src/composer/index.html')
         }
       }
     },
   plugins:
     [
-      glsl()
+      glsl(),
+      // static JSON API under /api. M2M_API_BASE_URL sets the URL prefix inside the JSON (empty = root-relative)
+      static_api_plugin(process.env.M2M_API_BASE_URL ?? '')
     ]
 })

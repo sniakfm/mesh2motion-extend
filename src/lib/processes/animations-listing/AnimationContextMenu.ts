@@ -1,42 +1,46 @@
 import { CustomAnimationStorage } from './CustomAnimationStorage.ts'
 import { type AnimationSearch } from './AnimationSearch.ts'
-import { type TransformedAnimationClipPair } from './interfaces/TransformedAnimationClipPair.ts'
+import { type AnimationLibrary } from './AnimationLibrary.ts'
 
 interface ContextMenuTarget {
-  index: number
+  id: string
   name: string
   isCustom: boolean
   storageId: string
   filePath: string
   fileName: string
-  element: HTMLElement
 }
 
 /**
  * Handles right-click context menu actions on animations in the library:
  * - Change Name
  * - Delete (with optional disk file removal)
+ *
+ * The rows are shared page markup, so dispose() has to be called before another
+ * listing creates its own menu for them.
  */
 export class AnimationContextMenu {
-  private readonly animation_search: AnimationSearch
-  private get_animation_clips: () => TransformedAnimationClipPair[]
-  private on_animation_deleted?: (index: number, storageId: string) => void
+  private readonly listeners_abort_controller: AbortController = new AbortController()
 
   private menu_element: HTMLDivElement | null = null
   private current_target: ContextMenuTarget | null = null
   private active_dialog_element: HTMLElement | null = null
 
   constructor (
-    animation_search: AnimationSearch,
-    get_animation_clips: () => TransformedAnimationClipPair[],
-    on_animation_deleted?: (index: number, storageId: string) => void
+    private readonly animation_library: AnimationLibrary,
+    // a new AnimationSearch is created when switching rigs, so always ask for the current one
+    private readonly get_animation_search: () => AnimationSearch | null,
+    private readonly on_animation_deleted: (animation_id: string) => void
   ) {
-    this.animation_search = animation_search
-    this.get_animation_clips = get_animation_clips
-    this.on_animation_deleted = on_animation_deleted
-
     this.create_menu_element()
     this.attach_event_listeners()
+  }
+
+  public dispose (): void {
+    this.listeners_abort_controller.abort()
+    this.close_active_dialog()
+    this.menu_element?.remove()
+    this.menu_element = null
   }
 
   private create_menu_element (): void {
@@ -91,49 +95,42 @@ export class AnimationContextMenu {
       return
     }
 
+    const signal: AbortSignal = this.listeners_abort_controller.signal
+
     container.addEventListener('contextmenu', (event: MouseEvent) => {
-      const targetElement = event.target as HTMLElement
-      const row = targetElement.closest('.anim-item, .anim-custom-item') as HTMLElement | null
-      if (row == null) {
+      const row = (event.target as HTMLElement).closest<HTMLElement>('.anim-item, .anim-custom-item')
+      const animation = this.get_animation_search()?.get_animation(row?.dataset.animationId ?? '')
+      if (animation === undefined) {
         return
       }
 
       event.preventDefault()
       event.stopPropagation()
 
-      const indexStr = row.getAttribute('data-animation-index')
-      const index = indexStr != null ? parseInt(indexStr, 10) : -1
-      const isCustom = row.getAttribute('data-custom') === 'true' || row.classList.contains('anim-custom-item')
-      const storageId = row.getAttribute('data-storage-id') ?? ''
-      const filePath = row.getAttribute('data-file-path') ?? ''
-      const fileName = row.getAttribute('data-file-name') ?? ''
-      const name = row.getAttribute('data-animation-name') ?? (this.animation_search.get_animation_by_index(index)?.name ?? 'Animation')
-
       this.current_target = {
-        index,
-        name,
-        isCustom,
-        storageId,
-        filePath,
-        fileName,
-        element: row
+        id: animation.id,
+        name: animation.name,
+        isCustom: animation.metadata.source_type === 'custom-import',
+        storageId: animation.metadata.custom_storage_id ?? '',
+        filePath: animation.metadata.filePath ?? '',
+        fileName: animation.metadata.fileName ?? ''
       }
 
       this.show_menu(event.clientX, event.clientY, this.current_target)
-    })
+    }, { signal })
 
     document.addEventListener('click', (event) => {
       if (this.menu_element != null && !this.menu_element.contains(event.target as Node)) {
         this.hide_menu()
       }
-    })
+    }, { signal })
 
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         this.hide_menu()
         this.close_active_dialog()
       }
-    })
+    }, { signal })
   }
 
   private show_menu (x: number, y: number, target: ContextMenuTarget): void {
@@ -264,16 +261,11 @@ export class AnimationContextMenu {
   }
 
   private async apply_rename (target: ContextMenuTarget, newName: string): Promise<void> {
-    // 1. Update Three.js clip pairs in memory
-    const loadedClips = this.get_animation_clips()
-    if (target.index >= 0 && target.index < loadedClips.length) {
-      const clipPair = loadedClips[target.index]
-      clipPair.display_animation_clip.name = newName
-      clipPair.original_animation_clip.name = newName
-    }
+    // 1. Update the loaded clips, which exports are named after
+    this.animation_library.rename(target.id, newName)
 
     // 2. Update UI & AnimationSearch state
-    this.animation_search.update_animation_name_by_index(target.index, newName)
+    this.get_animation_search()?.rename_animation(target.id, newName)
 
     // 3. Persist to IndexedDB
     const storageId = target.storageId || target.fileName || target.name
@@ -357,13 +349,12 @@ export class AnimationContextMenu {
       }
     }
 
-    // 2. Remove from AnimationSearch list & re-render UI
-    this.animation_search.remove_animation_by_index(target.index, storageId)
+    // 2. Remove from the library and re-render UI
+    this.animation_library.remove(target.id)
+    this.get_animation_search()?.remove_animation(target.id)
 
     // 3. Notify parent listener (StepAnimationsListing / RetargetAnimationListing)
-    if (this.on_animation_deleted != null) {
-      this.on_animation_deleted(target.index, storageId)
-    }
+    this.on_animation_deleted(target.id)
 
     // 4. If requested, delete from disk via Tauri invoke
     if (deleteDiskFile) {

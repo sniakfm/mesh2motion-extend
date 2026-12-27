@@ -34,6 +34,7 @@
         <a href="/">Explore</a>
         <span class="active-nav-item">Use Your Model</span>
         <a href="/retarget/index.html">Use Your Rigged Model</a>
+        <a href="/composer/index.html">Remix</a>
       </div>
 
       <div style="display: inline-flex; align-items: center;">
@@ -53,15 +54,15 @@
         <div id="load-model-tools">
           <!-- <p class="step-instructions">Supports GLB, GLTF, FBX</p> -->
 
-          <label
-            for="model-upload"
-            class="button"
-            data-tippy-content="GLB and FBX preferred. ZIP is for GLTF+BIN and textures separately. DAE+textures is also supported in ZIP format."
-          >
-            <span class="button-icon-group">
-              <img src="images/icons/upload.svg" alt="Upload" width="16" height="16" />
-              <span>Upload</span>
-              <img src="images/icons/help.svg" alt="Help" width="20" height="20" />
+          <!-- drop area for the model file. clicking anywhere in it also opens the file picker -->
+          <label id="model-drop-zone" for="model-upload">
+            <img src="images/icons/upload.svg" alt="" width="28" height="28" />
+            <span class="model-drop-zone-subtext">Drop your 3D model here<br/> or click to browse</span>
+            <span class="model-drop-zone-subtext">
+              GLB, FBX, or ZIP
+              <img
+                data-tippy-content="GLB and FBX preferred. ZIP is for GLTF+BIN and textures separately. DAE+textures is also supported in ZIP format."
+                src="images/icons/help.svg" alt="Help" width="16" height="16" />
             </span>
           </label>
           <input
@@ -205,8 +206,19 @@
 
           <!-- reference image for people to see example of rig fitting on a model -->
           <div id="skeleton-template-image" class="skeleton-template-image-clickable">
-              <img class="skeleton-template-image-preview ignore-filters" src="images/icons/zoom.svg" alt="Preview image" width="20" height="20" />
+              <span>See bone reference placement</span>
+              <img class="skeleton-template-image-preview ignore-filters" src="images/icons/zoom.svg" alt="" width="16" height="16" />
           </div>
+
+          <!-- posing tips. only shown for the human skeleton -->
+          <details id="model-pose-instructions">
+            <summary class="model-pose-instructions-heading">Using A-Pose Character?</summary>
+            <ol>
+              <li>Set Positioning to <strong>Transform Widget</strong></li>
+              <li>Choose the <strong>Rotation</strong> transform</li>
+              <li>Select each shoulder / upper arm bone and rotate it down to line up with the arm</li>
+            </ol>
+          </details>
 
           <div style="display: flex; flex-direction: column;">
             
@@ -272,7 +284,49 @@
             </div>
           </div>
 
+          <details id="weight-painting-tools" style="max-width: 280px;" hidden>
+            <summary>Weight painting</summary>
+            <p><small>Paint weights on the colored mesh. Painted vertices override the automatic weights and are kept when binding and exporting. Use Add to strengthen a bone, Subtract to remove it, and Smooth to blend a vertex with its neighbours and soften steps around joints. Mirror L/R applies the stroke to the matching bone on the opposite side.</small></p>
+            <button id="weight-paint-toggle" type="button" aria-pressed="false">Start painting</button>
+            <div style="display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.5rem;">
+              <label for="weight-paint-bone">Bone</label>
+              <select id="weight-paint-bone"></select>
 
+              <div class="pill-switch-group" aria-label="Weight paint mode" style="margin: 0;">
+                <span class="pill-switch-label">Brush</span>
+                <div class="pill-switch">
+                  <input type="radio" id="weight-paint-add" name="weight-paint-mode" value="add" checked />
+                  <label for="weight-paint-add">Add</label>
+                  <input type="radio" id="weight-paint-subtract" name="weight-paint-mode" value="subtract" />
+                  <label for="weight-paint-subtract">Subtract</label>
+                  <input type="radio" id="weight-paint-smooth" name="weight-paint-mode" value="smooth" />
+                  <label for="weight-paint-smooth">Smooth</label>
+                </div>
+              </div>
+
+              <label for="weight-paint-radius">Brush size</label>
+              <input id="weight-paint-radius" type="range" min="4" max="160" step="1" value="24" />
+              <label for="weight-paint-strength">Strength</label>
+              <input id="weight-paint-strength" type="range" min="0.05" max="1" step="0.05" value="0.5" />
+
+              <div style="display: flex; gap: 0.5rem;">
+                <button id="weight-paint-undo" type="button" disabled>Undo stroke</button>
+                <button id="weight-paint-clear" type="button" disabled>Clear all</button>
+              </div>
+
+              <div class="styled-checkbox">
+                <input type="checkbox" id="weight-paint-mirror" checked />
+                <label for="weight-paint-mirror">Mirror L/R</label>
+              </div>
+            </div>
+          </details>
+
+          <div class="styled-checkbox">
+            <input type="checkbox" id="enable-weight-paint-step" />
+            <label for="enable-weight-paint-step">Add weight painting step</label>
+
+            <img data-tippy-content="Adds an optional step after posing the bones where you can paint weights while testing a couple of animations." src="images/icons/help.svg" alt="Help" width="20" height="20" />
+          </div>
 
           <div class="styled-checkbox">
             <input type="checkbox" id="mirror-skeleton" name="mirror-skeleton" value="mirror" checked>
@@ -298,22 +352,6 @@
 
           </div>
 
-          <!-- Arm plane controls -->
-          <div id="use-arm-plane-container" style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1rem;">
-            <div class="styled-checkbox">
-              <input type="checkbox" id="arm-plane-checkbox" />
-              <label for="arm-plane-checkbox">Use Arm Plane Correction</label>
-
-              <img data-tippy-content="If the arms are grabbing weights from the torso (common when arms point down in an A-pose), use a divider to define where the arm area starts." src="images/icons/help.svg" alt="Help" width="20" height="20" />
-
-            </div>
-            <div id="arm-plane-setting-container" style="display: flex; align-items: center; gap: 0.5rem;">
-              <label for="arm-plane-offset-input">Distance:</label>
-              <input type="range" id="arm-plane-offset-input" min="-0.10" max="0.10" step="0.001" value="0.00" />
-              <span id="arm-plane-offset-label" style="width: 3.5rem;">0.0%</span>
-            </div>
-          </div>
-
           <!-- back to load skeleton -->
           <div class="display: flex; gap: 0.5rem;">
             <button class="no-style-button" id="action_back_to_load_skeleton">&#x2039; Back</button>
@@ -324,6 +362,113 @@
         <!-- <span id="skinned-step-tools">
                 <p class="step-instructions">Select animations you want to export by checking them by animation</p>
             </span> -->
+
+        <span id="weight-paint-step-tools" style="display: none; flex-direction: column; max-width: 320px;">
+          <div style="display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.75rem;">
+            <div class="pill-switch-group" aria-label="Weight painting mode" style="margin: 0;">
+              <div class="pill-switch">
+                <input type="radio" id="weight-paint-mode-paint" name="weight-paint-step-view-mode" value="paint" checked />
+                <label for="weight-paint-mode-paint">Paint</label>
+
+                <input type="radio" id="weight-paint-mode-test" name="weight-paint-step-view-mode" value="test" />
+                <label for="weight-paint-mode-test">Test</label>
+              </div>
+            </div>
+
+            <button id="weight-paint-step-reset" class="secondary-button" type="button" disabled
+              aria-label="Reset weights to auto"
+              data-tippy-content="Reset weights to auto: restore the automatic weights from skinning and remove all manual painting">
+              <img src="images/icons/reset.svg" alt="" width="20" height="20" />
+            </button>
+          </div>
+
+          <span id="weight-paint-paint-tools" style="display: flex; flex-direction: column; gap: 0.75rem;">
+            <fieldset style="position: fixed; right: 300px; top: 52px;">
+              <div style="display: flex; gap: 2px;">
+                <button id="weight-paint-step-undo" class="secondary-button" title="Undo (Ctrl+Z)" disabled>
+                  <img src="images/icons/undo.png" alt="Undo" width="16" height="16" />
+                </button>
+                <button id="weight-paint-step-redo" class="secondary-button" title="Redo (Ctrl+Y)" disabled>
+                  <img src="images/icons/redo.png" alt="Redo" width="16" height="16" />
+                </button>
+              </div>
+            </fieldset>
+
+            <div style="display: flex; flex-direction: column; gap: 0.35rem;">
+              <span class="weight-paint-tools-heading">Select Bone</span>
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <button id="weight-paint-step-pick-bone" class="secondary-button" type="button" aria-pressed="false"
+                  aria-label="Pick a bone by clicking the model"
+                  data-tippy-content="Pick a bone by clicking the model. Shortcut: Shift + click on the model.">
+                  <img src="images/icons/color-picker.svg" alt="" width="20" height="20" />
+                </button>
+                <select id="weight-paint-step-bone-name" class="weight-paint-bone-name" aria-label="Bone"></select>
+              </div>
+            </div>
+
+            <hr style="width: 100%; margin: 0;" />
+
+            <div class="pill-switch-group" aria-label="Weight brush mode" style="margin: 0;"
+              data-tippy-content="Brush mode. Shortcut: X">
+              <div class="pill-switch">
+                <input type="radio" id="weight-paint-step-add" name="weight-paint-step-mode" value="add" checked />
+                <label for="weight-paint-step-add">Add</label>
+
+                <input type="radio" id="weight-paint-step-subtract" name="weight-paint-step-mode" value="subtract" />
+                <label for="weight-paint-step-subtract">Remove</label>
+
+                <input type="radio" id="weight-paint-step-smooth" name="weight-paint-step-mode" value="smooth" />
+                <label for="weight-paint-step-smooth">Smooth</label>
+              </div>
+            </div>
+
+            <div class="weight-paint-slider-row">
+              <label for="weight-paint-step-radius">Brush size</label>
+              <input id="weight-paint-step-radius" type="range" min="4" max="160" step="1" value="24" />
+              <span id="weight-paint-step-radius-value">24 px</span>
+            </div>
+
+            <div class="weight-paint-slider-row">
+              <label for="weight-paint-step-strength">Strength</label>
+              <input id="weight-paint-step-strength" type="range" min="0.05" max="1" step="0.05" value="0.5" />
+              <span id="weight-paint-step-strength-value">50%</span>
+            </div>
+
+            <hr style="width: 100%; margin: 0;" />
+
+            <div class="styled-checkbox">
+              <input type="checkbox" id="weight-paint-step-mirror" checked />
+              <label for="weight-paint-step-mirror">Mirror L/R</label>
+            </div>
+
+            <div class="styled-checkbox">
+              <input type="checkbox" id="weight-paint-step-wireframe" checked />
+              <label for="weight-paint-step-wireframe">Show wireframe</label>
+            </div>
+          </span>
+
+          <span id="weight-paint-test-tools" style="display: none; flex-direction: column; gap: 0.75rem;">
+            <div id="weight-paint-step-animation-list" class="weight-paint-animation-list"></div>
+
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              <label for="weight-paint-step-speed">Speed</label>
+              <select id="weight-paint-step-speed" style="flex: 1;">
+                <option value="0.1">0.1x</option>
+                <option value="0.25">0.25x</option>
+                <option value="0.5">0.5x</option>
+                <option value="1" selected>1x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2x</option>
+              </select>
+            </div>
+            <span id="weight-paint-step-animation-status" style="font-size: 0.85rem;"></span>
+          </span>
+
+          <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
+            <button class="no-style-button" id="action_back_to_edit_skeleton_from_weight_paint">&#x2039; Back</button>
+            <button id="action_continue_to_animations">Continue &nbsp;&#x203a;</button>
+          </div>
+        </span>
 
         <span id="skinned-step-animation-export-options">
           <div id="animations-listing">
@@ -352,6 +497,10 @@
             <!-- Select all / Deselect all button and animation count -->
             <div id="toggle-select-all-container">
                 <button id="toggle-select-all-animations" class="secondary-button">Select All</button>
+                <button id="animation-tag-filter-button" class="secondary-button" data-tippy-content="Filter by tag" aria-label="Filter by tag" style="display: none">
+                    <img src="images/icons/tag.svg" alt="" width="20" height="20" />
+                    <span id="animation-tag-filter-count" style="display: none">0</span>
+                </button>
                 <div id="animation-listing-count" style="white-space: nowrap;">0 animations</div>
             </div>
 
@@ -400,8 +549,8 @@
               <button
                 class="secondary-button"
                 id="import-animations-button"
-                data-tippy-content="Import GLB animations. Only Mesh2Motion rigs are supported at this time."
-                aria-label="Import GLB animations. Only Mesh2Motion rigs are supported at this time."
+                data-tippy-content="Import GLB or FBX animations. Mesh2Motion rigs are supported, and Mixamo animations can be retargeted onto the Human rig."
+                aria-label="Import GLB or FBX animations. Mesh2Motion rigs are supported, and Mixamo animations can be retargeted onto the Human rig."
               >
 
               <img src="images/icons/upload.svg" alt="Upload" width="16" height="16" />
@@ -410,7 +559,7 @@
               <input
                 id="import-animations-input"
                 type="file"
-                accept=".glb"
+                accept=".glb,.fbx"
                 multiple
                 style="display: none"
               />
@@ -463,6 +612,9 @@
         <span id="selected-bone-overlay-text"></span>
       </span>
     </div>
+
+    <!-- fixed-size outline that follows the pointer while painting weights -->
+    <div id="weight-paint-brush-cursor" aria-hidden="true"></div>
 
     <!-- build version information-->
     <span id="build-version"></span>

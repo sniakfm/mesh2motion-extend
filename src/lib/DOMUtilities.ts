@@ -16,6 +16,7 @@ interface RangeSettingConfig {
 interface SettingsDefaultsConfig {
   light_intensity: RangeSettingConfig
   turntable_speed: RangeSettingConfig
+  bone_opacity: RangeSettingConfig
   floor_grid_enabled: boolean
   solid_background_enabled: boolean
 }
@@ -52,6 +53,12 @@ export class DOMUtilities {
       value: '0',
       step: '0.1'
     },
+    bone_opacity: {
+      min: '0.1',
+      max: '0.7',
+      value: '0.4',
+      step: '0.01'
+    },
     floor_grid_enabled: true,
     solid_background_enabled: true
   }
@@ -73,8 +80,6 @@ export class DOMUtilities {
     mount.style.alignItems = 'center'
 
     mount.innerHTML = `
-      <a href="#" id="learn-link">Learn</a>
-      <a href="#" id="attribution-link">Contributors</a>
       <a href="${nav_links.support_href}" id="nav-support-mesh2motion" target="_blank">💗</a>
       <a href="${nav_links.github_href}" id="nav-github" target="_blank">
         <img src="${nav_links.github_icon_src}" width="24" height="24" alt="GitHub" />
@@ -259,6 +264,16 @@ export class DOMUtilities {
   private static get_download_control_config (): DownloadControlConfig {
     const defaults = DOMUtilities.download_control_defaults
 
+    // the composer exports one animation it builds itself, so it needs its own button id
+    // to stay clear of the Explore export handler that listens for 'export-button'
+    if (DOMUtilities.is_composer_page()) {
+      return {
+        export_button_id: 'export-composer-button',
+        download_icon_src: '../images/icons/download.svg',
+        tooltip: 'Download the composed animation as a single file.'
+      }
+    }
+
     if (DOMUtilities.is_retarget_page()) {
       return {
         export_button_id: 'export-retargeting-button',
@@ -271,7 +286,7 @@ export class DOMUtilities {
   }
 
   private static get_download_settings_icon_src (): string {
-    if (DOMUtilities.is_retarget_page()) {
+    if (DOMUtilities.is_retarget_page() || DOMUtilities.is_composer_page()) {
       return '../images/icons/arrow-dropdown.svg'
     }
 
@@ -387,6 +402,11 @@ export class DOMUtilities {
     return path_name.includes('/retarget/')
   }
 
+  private static is_composer_page (): boolean {
+    const path_name = window.location.pathname.toLowerCase()
+    return path_name.includes('/composer/')
+  }
+
   /**
    * Render shared nav settings dropdown markup into the provided mount element.
    */
@@ -422,6 +442,11 @@ export class DOMUtilities {
           </div>
 
           <div class="settings-dropdown-row">
+            <label for="bone-opacity-input">Bone opacity</label>
+            <input type="range" id="bone-opacity-input" min="${defaults.bone_opacity.min}" max="${defaults.bone_opacity.max}" value="${defaults.bone_opacity.value}" step="${defaults.bone_opacity.step}" />
+          </div>
+
+          <div class="settings-dropdown-row">
             <label for="floor-grid-toggle">Show floor grid</label>
             <input type="checkbox" id="floor-grid-toggle" ${defaults.floor_grid_enabled ? 'checked' : ''} />
           </div>
@@ -430,6 +455,11 @@ export class DOMUtilities {
             <label for="solid-background-toggle">Solid background</label>
             <input type="checkbox" id="solid-background-toggle" ${defaults.solid_background_enabled ? 'checked' : ''} />
           </div>
+
+          <hr class="settings-dropdown-divider" />
+
+          <a href="#" id="learn-link" class="settings-dropdown-row settings-dropdown-link">Learn</a>
+          <a href="#" id="attribution-link" class="settings-dropdown-row settings-dropdown-link">Contributors</a>
         </div>
       </div>
     `
@@ -492,34 +522,24 @@ export class DOMUtilities {
   }
 
   /** Video Preview HTML generation for Rig selection
-   * Populate a <select> with one <option> per animation file across all rigs.
+   * Populate a <select> with one <option> per rig. Previews are generated for every animation of the selected rig.
    * A placeholder option is always inserted first.
    */
-  static populate_animation_file_select (select: HTMLSelectElement): void {
+  static populate_animation_rig_select (select: HTMLSelectElement): void {
     // configure the select
     select.innerHTML = ''
     const placeholder = document.createElement('option')
     placeholder.value = ''
 
     // create first default option as placeholder/instructions
-    placeholder.textContent = 'Pick a 3d animation to generate previews'
+    placeholder.textContent = 'Pick a rig to generate animation previews'
     select.appendChild(placeholder)
 
-    // create all available animation options from GLB files in rig config
     for (const rig of RigConfig.all) {
-      for (const file of rig.animation_files) {
-        const option = document.createElement('option')
-        option.value = file
-        // derive a readable label from the filename, e.g. 'human-base-animations.glb' -> 'Human Base Animations'
-        const label = file
-          .replace(/\.\.\/animations\//i, '')
-          .replace(/\.glb$/i, '')
-          .split('-')
-          .map(w => w.charAt(0).toUpperCase() + w.slice(1))
-          .join(' ')
-        option.textContent = label
-        select.appendChild(option)
-      }
+      const option = document.createElement('option')
+      option.value = rig.skeleton_type
+      option.textContent = `${rig.rig_display_name} (${rig.animations.length} animations)`
+      select.appendChild(option)
     }
   }
 }

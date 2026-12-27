@@ -19,6 +19,7 @@
  * GET /responses (requires "Authorization: Bearer <ADMIN_TOKEN>") returns the latest
  * survey submissions and animation requests for static/survey/index.html.
  */
+
 export default {
   /**
    * Routes incoming HTTP requests to the appropriate worker behavior.

@@ -118,27 +118,25 @@ export class CustomAnimationStorage {
   ): Promise<void> {
     // [Tauri Desktop] Completely isolated to storage/ folder and storage/manifest.json!
     if (CustomAnimationStorage.is_tauri()) {
-      try {
-        const byteArr = Array.from(new Uint8Array(data))
-        const resPath = await CustomAnimationStorage.tauri_invoke<string>('save_to_storage', {
-          fileName,
-          data: byteArr
-        })
-
-        const manifest = await CustomAnimationStorage.load_manifest()
-        manifest[fileName] = {
-          id: fileName,
-          name,
-          fileName,
-          filePath: resPath ?? filePath,
-          skeletonType,
-          timestamp: Date.now()
-        }
-        await CustomAnimationStorage.save_manifest(manifest)
-        return
-      } catch (err) {
-        console.warn('[CustomAnimationStorage] Failed to save to storage folder:', err)
+      const resPath = await CustomAnimationStorage.tauri_invoke<string>('save_to_storage', {
+        fileName,
+        data: Array.from(new Uint8Array(data))
+      })
+      if (resPath == null) {
+        throw new Error(`Could not write ${fileName} to the storage folder`)
       }
+
+      const manifest = await CustomAnimationStorage.load_manifest()
+      manifest[fileName] = {
+        id: fileName,
+        name,
+        fileName,
+        filePath: resPath,
+        skeletonType,
+        timestamp: Date.now()
+      }
+      await CustomAnimationStorage.save_manifest(manifest)
+      return
     }
 
     // [Browser / Vitest Fallback]

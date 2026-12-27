@@ -1,25 +1,36 @@
 import { type ThemeManager } from '../../ThemeManager'
 import { SkeletonType } from '../../enums/SkeletonType'
-import { RigConfig } from '../../RigConfig'
+import { AnimationPreviewVideos } from './AnimationPreviewVideos'
 import { type AnimationWithState } from './interfaces/AnimationWithState'
-import { type TransformedAnimationClipPair } from './interfaces/TransformedAnimationClipPair'
+import { type AnimationEntry } from './interfaces/AnimationEntry'
 import { type AnimationExportSelection, type AnimationMirrorExportMode } from './interfaces/AnimationExportSelection'
 import { AnimationRequestDialog } from '../../components/animation-request/AnimationRequestDialog'
+import { ModalDialog } from '../../ModalDialog'
 
 export type AnimationViewMode = 'all' | 'library' | 'imported' | 'selected'
 
 export class AnimationSearch extends EventTarget {
   private all_animations: AnimationWithState[] = []
   private readonly filter_input: HTMLInputElement | null = null
+  private readonly tag_filter_button: HTMLButtonElement | null = null
   private readonly animation_list_container: HTMLElement | null = null
   private filtered_animations_list: AnimationWithState[] = []
+
+  // tags used by the current animations, and the ones checked in the tag filter dialog
+  private available_tags: string[] = []
+  private readonly selected_tags = new Set<string>()
 
   private readonly theme_manager: ThemeManager
   private readonly skeleton_type: SkeletonType
 
   private custom_event: CustomEvent | null = null
-  private show_selected_only: boolean = false
   private view_mode: AnimationViewMode = 'all'
+
+  // rows are built once per animation list and hidden when filtered out
+  private readonly row_elements = new Map<string, HTMLElement>()
+  private no_animations_message: HTMLElement | null = null
+  private request_animation_tile: HTMLElement | null = null
+  private readonly preview_videos: AnimationPreviewVideos = new AnimationPreviewVideos()
 
   private static readonly mirror_mode_cycle: AnimationMirrorExportMode[] = ['none', 'mirrored', 'both']
 
@@ -29,29 +40,123 @@ export class AnimationSearch extends EventTarget {
     both: '/images/icons/mirror-both.svg'
   }
 
-  constructor (filter_input_id: string, animation_list_container_id: string, theme_manager: ThemeManager, skeleton_type: SkeletonType) {
+  constructor (filter_input_id: string, animation_list_container_id: string, theme_manager: ThemeManager, skeleton_type: SkeletonType, tag_filter_button_id: string = 'animation-tag-filter-button') {
     super()
     this.filter_input = document.querySelector(`#${filter_input_id}`)
+    this.tag_filter_button = document.querySelector(`#${tag_filter_button_id}`)
     this.animation_list_container = document.querySelector(`#${animation_list_container_id}`)
     this.theme_manager = theme_manager
     this.skeleton_type = skeleton_type
+
+    // a new instance is created when switching rigs, but the view tabs keep their state
+    const checked_view_tab = document.querySelector<HTMLInputElement>('input[name="animation-view-mode"]:checked')
+    this.view_mode = (checked_view_tab?.value as AnimationViewMode | undefined) ?? 'all'
+
     this.setup_event_listeners()
     AnimationRequestDialog.enable_request_links()
   }
 
-  public initialize_animations (animations: TransformedAnimationClipPair[]): void {
+  public initialize_animations (animations: AnimationEntry[]): void {
     // Convert to animations with state tracking
     this.all_animations = this.map_animations_to_state(animations)
 
-    this.render_filtered_animations('')
+    this.update_available_tags()
+    this.rebuild_animation_rows()
   }
 
-  public add_animations (animations: TransformedAnimationClipPair[]): void {
+  public add_animations (animations: AnimationEntry[]): void {
     const new_animations = this.map_animations_to_state(animations)
 
     this.all_animations.push(...new_animations)
+    this.all_animations.sort((a, b) => {
+      if (a.name < b.name) { return -1 }
+      if (a.name > b.name) { return 1 }
+      return 0
+    })
+    this.update_available_tags()
+    this.rebuild_animation_rows()
+  }
+
+  /**
+   * Collects every tag used by the current animations for the tag filter dialog.
+   * The tag button is hidden when no animations have tags (most non-human rigs).
+   */
+  private update_available_tags (): void {
+    const unique_tags = new Set<string>()
+    this.all_animations.forEach(animation => {
+      animation.metadata.tags.forEach(tag => unique_tags.add(tag.toLowerCase()))
+    })
+    this.available_tags = Array.from(unique_tags).sort()
+
+    // drop any checked tags that no longer exist after adding animations
+    this.selected_tags.forEach(tag => {
+      if (!unique_tags.has(tag)) {
+        this.selected_tags.delete(tag)
+      }
+    })
+
+    if (this.tag_filter_button !== null) {
+      this.tag_filter_button.style.display = this.available_tags.length > 0 ? '' : 'none'
+    }
+    this.update_tag_filter_button_state()
+  }
+
+  /** Shows how many tags are checked on the tag button so it is clear a filter is active */
+  private update_tag_filter_button_state (): void {
+    if (this.tag_filter_button === null) {
+      return
+    }
+
+    const selected_count = this.selected_tags.size
+    this.tag_filter_button.classList.toggle('active', selected_count > 0)
+
+    const count_element = this.tag_filter_button.querySelector<HTMLElement>('#animation-tag-filter-count')
+    if (count_element !== null) {
+      count_element.textContent = selected_count.toString()
+      count_element.style.display = selected_count > 0 ? '' : 'none'
+    }
+  }
+
+  private tag_display_name (tag: string): string {
+    return tag.charAt(0).toUpperCase() + tag.slice(1)
+  }
+
+  /**
+   * Opens a dialog listing every tag as a checkbox. Checking a tag applies the filter
+   * right away, so the dialog only needs a close button.
+   */
+  private show_tag_filter_dialog (): void {
+    const tag_checkboxes_html = this.available_tags.map(tag => {
+      const checked_attribute = this.selected_tags.has(tag) ? 'checked' : ''
+      return `
+        <label class="styled-checkbox">
+          <input type="checkbox" value="${tag}" ${checked_attribute}>
+          <span>${this.tag_display_name(tag)}</span>
+        </label>`
+    }).join('')
+
+    const dialog = new ModalDialog('Filter by Tag', `<div class="tag-filter-list">${tag_checkboxes_html}</div>`, { customClass: 'tag-filter-dialog' })
+    dialog.show()
+
+    dialog.get_body_element()?.addEventListener('change', (event) => {
+      const checkbox = event.target as HTMLInputElement
+      if (checkbox.checked) {
+        this.selected_tags.add(checkbox.value)
+      } else {
+        this.selected_tags.delete(checkbox.value)
+      }
+      this.apply_tag_filter()
+    })
+  }
+
+  private apply_tag_filter (): void {
+    this.update_tag_filter_button_state()
+
     const filter_text = this.filter_input?.value.toLowerCase() ?? ''
     this.render_filtered_animations(filter_text)
+
+    this.custom_event = new CustomEvent('filtered-animations-listing', { detail: { selectedAnimations: this.get_selected_animation_ids() } })
+    this.dispatchEvent(this.custom_event)
   }
 
   /**
@@ -60,14 +165,18 @@ export class AnimationSearch extends EventTarget {
    * @param animations The list of animations to convert to a format with state for the UI
    * @returns A list of animations with state for the UI to track which animations are selected for export and filtering
    */
-  private map_animations_to_state (animations: TransformedAnimationClipPair[]): AnimationWithState[] {
-    return animations.map((pair) => {
-      const animation_with_state = pair.display_animation_clip as unknown as AnimationWithState
-      animation_with_state.isChecked = false
-      animation_with_state.mirror_export_mode = 'none'
-      animation_with_state.metadata = pair.metadata // enhanced searching/display with custom animations
-      return animation_with_state
-    })
+  private map_animations_to_state (animations: AnimationEntry[]): AnimationWithState[] {
+    return animations.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      metadata: entry.metadata, // enhanced searching/display with custom animations
+      isChecked: false,
+      mirror_export_mode: 'none'
+    }))
+  }
+
+  private find_animation (animation_id: string | null): AnimationWithState | undefined {
+    return this.all_animations.find(animation => animation.id === animation_id)
   }
 
   private setup_event_listeners (): void {
@@ -79,7 +188,7 @@ export class AnimationSearch extends EventTarget {
   private setup_theme_change_listener (): void {
     // rebuild animation previews so we have the correct theme
     this.theme_manager.addEventListener('theme-changed', (new_theme) => {
-      this.render_filtered_animations(this.filter_input?.value ?? '')
+      this.rebuild_animation_rows()
     })
   }
 
@@ -94,9 +203,15 @@ export class AnimationSearch extends EventTarget {
       this.render_filtered_animations(filter_text)
 
       // emit an event to notify that we have filtered our animation listing
-      this.custom_event = new CustomEvent('filtered-animations-listing', { detail: { selectedAnimations: this.get_selected_animation_indices() } })
+      this.custom_event = new CustomEvent('filtered-animations-listing', { detail: { selectedAnimations: this.get_selected_animation_ids() } })
       this.dispatchEvent(this.custom_event)
     })
+
+    // assigned instead of added because a new AnimationSearch is created when switching rigs,
+    // and older instances should not open their own copy of the dialog
+    if (this.tag_filter_button !== null) {
+      this.tag_filter_button.onclick = () => { this.show_tag_filter_dialog() }
+    }
   }
 
   private setup_row_state_listeners (): void {
@@ -114,10 +229,9 @@ export class AnimationSearch extends EventTarget {
 
           // If a tile is deselected, reset its mirror mode so re-select starts from None.
           if (!target.checked) {
-            const animation_index_str = row_element.getAttribute('data-animation-index')
-            const animation_index = animation_index_str !== null ? parseInt(animation_index_str) : NaN
-            if (!isNaN(animation_index) && animation_index >= 0 && animation_index < this.all_animations.length) {
-              this.all_animations[animation_index].mirror_export_mode = 'none'
+            const animation = this.find_animation(row_element.getAttribute('data-animation-id'))
+            if (animation !== undefined) {
+              animation.mirror_export_mode = 'none'
             }
 
             const mirror_toggle = row_element.querySelector('button[data-action="cycle-mirror-mode"]') as HTMLButtonElement | null
@@ -130,7 +244,7 @@ export class AnimationSearch extends EventTarget {
         this.save_current_row_states()
 
         // If in "selected only" mode, re-render to remove unchecked animations immediately
-        if (this.show_selected_only && target?.type === 'checkbox') {
+        if (this.view_mode === 'selected' && target?.type === 'checkbox') {
           const filter_text = this.filter_input?.value.toLowerCase() ?? ''
           this.render_filtered_animations(filter_text)
         }
@@ -139,7 +253,7 @@ export class AnimationSearch extends EventTarget {
       // emit an event to notify other parts of the application that export options have changed
       this.custom_event = new CustomEvent('export-options-changed', {
         detail: {
-          selectedAnimations: this.get_selected_animation_indices(),
+          selectedAnimations: this.get_selected_animation_ids(),
           exportAnimationCount: this.get_selected_export_animation_count()
         }
       })
@@ -157,21 +271,20 @@ export class AnimationSearch extends EventTarget {
       event.preventDefault()
       event.stopPropagation()
 
-      const animation_index_str = toggle_button.getAttribute('data-animation-index')
-      const animation_index = animation_index_str !== null ? parseInt(animation_index_str) : NaN
-      if (isNaN(animation_index) || animation_index < 0 || animation_index >= this.all_animations.length) {
+      const animation = this.find_animation(toggle_button.getAttribute('data-animation-id'))
+      if (animation === undefined) {
         return
       }
 
-      const current_mode: AnimationMirrorExportMode = this.all_animations[animation_index].mirror_export_mode ?? 'none'
+      const current_mode: AnimationMirrorExportMode = animation.mirror_export_mode ?? 'none'
       const next_mode = this.get_next_mirror_export_mode(current_mode)
-      this.all_animations[animation_index].mirror_export_mode = next_mode
+      animation.mirror_export_mode = next_mode
 
       this.sync_mirror_toggle_button_state(toggle_button, next_mode)
 
       this.custom_event = new CustomEvent('export-options-changed', {
         detail: {
-          selectedAnimations: this.get_selected_animation_indices(),
+          selectedAnimations: this.get_selected_animation_ids(),
           exportAnimationCount: this.get_selected_export_animation_count()
         }
       })
@@ -230,10 +343,10 @@ export class AnimationSearch extends EventTarget {
     const checkboxes = this.animation_list_container.querySelectorAll('input[type="checkbox"]')
     checkboxes.forEach((checkbox) => {
       const input = checkbox as HTMLInputElement
-      const animation_index = parseInt(input.value)
+      const animation = this.find_animation(input.value)
 
-      if (!isNaN(animation_index) && animation_index < this.all_animations.length) {
-        this.all_animations[animation_index].isChecked = input.checked
+      if (animation !== undefined) {
+        animation.isChecked = input.checked
       }
     })
 
@@ -244,143 +357,142 @@ export class AnimationSearch extends EventTarget {
     return this.filtered_animations_list
   }
 
+  /**
+   * Switches between the All, Library, Imported, and Selected tabs
+   */
   public set_view_mode (mode: AnimationViewMode): void {
     this.view_mode = mode
-    this.show_selected_only = (mode === 'selected')
-    const filter_text = this.filter_input?.value.toLowerCase() ?? ''
-    this.render_filtered_animations(filter_text)
-    this.dispatchEvent(new CustomEvent('view-mode-changed', { detail: { mode } }))
+    this.refresh_filtered_listing()
   }
 
   public get_view_mode (): AnimationViewMode {
     return this.view_mode
   }
 
-  public set_show_selected_only (show_selected: boolean): void {
-    this.set_view_mode(show_selected ? 'selected' : 'all')
-  }
-
-  public refresh_ui (): void {
-    const filter_text = this.filter_input?.value.toLowerCase() ?? ''
-    this.render_filtered_animations(filter_text)
-  }
-
-  public update_animation_name_by_index (index: number, new_name: string): void {
-    if (index >= 0 && index < this.all_animations.length) {
-      this.all_animations[index].name = new_name
-      this.refresh_ui()
+  /** Switches to the Imported tab, so animations that were just imported are easy to find */
+  public show_imported_tab (): void {
+    const imported_tab = document.querySelector<HTMLInputElement>('input[name="animation-view-mode"][value="imported"]')
+    if (imported_tab !== null) {
+      imported_tab.checked = true
+      this.set_view_mode('imported')
     }
   }
 
-  public remove_animation_by_index (index: number, storageId?: string): AnimationWithState | null {
-    let target_index = -1
-    if (storageId != null && storageId !== '') {
-      target_index = this.all_animations.findIndex(
-        anim => anim.metadata?.custom_storage_id === storageId || anim.metadata?.fileName === storageId
-      )
-    }
-    if (target_index === -1 && index >= 0 && index < this.all_animations.length) {
-      target_index = index
-    }
-
-    if (target_index >= 0 && target_index < this.all_animations.length) {
-      const [removed] = this.all_animations.splice(target_index, 1)
-      this.refresh_ui()
-      this.custom_event = new CustomEvent('export-options-changed', {
-        detail: {
-          selectedAnimations: this.get_selected_animation_indices(),
-          exportAnimationCount: this.get_selected_export_animation_count()
-        }
-      })
-      this.dispatchEvent(this.custom_event)
-      this.dispatchEvent(new CustomEvent('filtered-animations-listing', {
-        detail: { selectedAnimations: this.get_selected_animation_indices() }
-      }))
-      return removed
-    }
-    return null
+  public get_animation (animation_id: string): AnimationWithState | undefined {
+    return this.find_animation(animation_id)
   }
 
-  public get_animation_by_index (index: number): AnimationWithState | null {
-    if (index >= 0 && index < this.all_animations.length) {
-      return this.all_animations[index]
+  public rename_animation (animation_id: string, new_name: string): void {
+    const animation = this.find_animation(animation_id)
+    if (animation === undefined) {
+      return
     }
-    return null
+    animation.name = new_name
+    this.rebuild_animation_rows()
   }
 
-  public get_all_animations (): AnimationWithState[] {
-    return this.all_animations
+  public remove_animation (animation_id: string): void {
+    this.all_animations = this.all_animations.filter(animation => animation.id !== animation_id)
+    this.update_available_tags()
+    this.rebuild_animation_rows()
+    this.dispatchEvent(new CustomEvent('export-options-changed', {
+      detail: {
+        selectedAnimations: this.get_selected_animation_ids(),
+        exportAnimationCount: this.get_selected_export_animation_count()
+      }
+    }))
+    this.dispatch_filtered_listing_event()
   }
 
+  private refresh_filtered_listing (): void {
+    this.render_filtered_animations(this.filter_input?.value.toLowerCase() ?? '')
+    this.dispatch_filtered_listing_event()
+  }
+
+  private dispatch_filtered_listing_event (): void {
+    this.dispatchEvent(new CustomEvent('filtered-animations-listing', {
+      detail: { selectedAnimations: this.get_selected_animation_ids() }
+    }))
+  }
+
+  /**
+   * Shows only the rows matching the current filters. Rows are hidden instead of rebuilt so
+   * their preview videos keep playing; rebuilding re-downloads every visible MP4 and stutters.
+   */
   private render_filtered_animations (filter_text: string): void {
     if (this.animation_list_container === null) {
       return
     }
 
-    // Filter animations based on search text and view mode
-    this.filtered_animations_list = this.all_animations.filter(animation => {
-      // some animation names have underscores (even though that isn't shown on UI), others have spaces. 
-      // we need to support both for searching to get a consistent match
-      const matches_search = animation.name.toLowerCase().replace(/_/g, ' ').includes(filter_text.toLowerCase().trim())
-      if (!matches_search) {
+    this.filtered_animations_list = this.get_matching_animations(filter_text)
+
+    const visible_ids = new Set(this.filtered_animations_list.map(animation => animation.id))
+    this.row_elements.forEach((row_element, animation_id) => {
+      row_element.style.display = visible_ids.has(animation_id) ? '' : 'none'
+    })
+
+    const has_results = this.filtered_animations_list.length > 0
+    if (this.no_animations_message !== null) {
+      this.no_animations_message.style.display = has_results ? 'none' : ''
+    }
+    if (this.request_animation_tile !== null) {
+      this.request_animation_tile.style.display = has_results ? '' : 'none'
+    }
+  }
+
+  private get_matching_animations (filter_text: string): AnimationWithState[] {
+    return this.all_animations.filter(animation => {
+      // animations only need one of the checked tags to show up
+      if (this.selected_tags.size > 0 && !animation.metadata.tags.some(tag => this.selected_tags.has(tag.toLowerCase()))) {
         return false
       }
 
-      if (this.view_mode === 'selected') {
-        return animation.isChecked === true
-      }
-      if (this.view_mode === 'imported') {
-        return animation.metadata?.source_type === 'custom-import'
-      }
-      if (this.view_mode === 'library') {
-        return animation.metadata?.source_type !== 'custom-import'
-      }
 
-      return true
+      // some animation names have underscores (even though that isn't shown on UI), others have spaces. 
+      // we need to support both for searching to get a consistent match. Tags like 'combat' match too
+      const search_text = filter_text.toLowerCase().trim()
+      const matches_search = animation.name.toLowerCase().replace(/_/g, ' ').includes(search_text) ||
+        animation.metadata.tags.some(tag => tag.toLowerCase().includes(search_text))
+
+      return matches_search && this.matches_view_mode(animation)
     })
+  }
 
-    // Clear and rebuild the animation list
-    this.animation_list_container.innerHTML = ''
+  private matches_view_mode (animation: AnimationWithState): boolean {
+    switch (this.view_mode) {
+      case 'selected': return animation.isChecked === true
+      case 'imported': return animation.metadata.source_type === 'custom-import'
+      case 'library': return animation.metadata.source_type !== 'custom-import'
+      case 'all': return true
+    }
+  }
 
-    // Show "no animations found" if the filtered list is empty
-    if (this.filtered_animations_list.length === 0) {
-      this.animation_list_container.innerHTML = `
-        <div class="no-animations-message">
-          No animations found.
-          <a href="#" class="request-animation-link" data-rig-type="${this.skeleton_type}">Request an animation</a>
-        </div>`
+  /**
+   * Builds a row for every animation, then applies the current filters. Only needed when the
+   * animation list or theme changes, since the preview video URLs depend on both.
+   */
+  private rebuild_animation_rows (): void {
+    if (this.animation_list_container === null) {
       return
     }
 
-    this.filtered_animations_list.forEach((animation_clip) => {
-      if (this.animation_list_container == null) {
-        return
-      }
+    this.preview_videos.disconnect()
+    this.row_elements.clear()
 
-      // Find the original index in the full list for proper data-index
-      const original_index = this.all_animations.findIndex(clip => clip === animation_clip)
+    const theme_name: string = this.theme_manager.get_current_theme()
 
+    const rows_html = this.all_animations.map((animation_clip) => {
       // Check if this animation was previously checked
       const was_checked: boolean = animation_clip.isChecked ?? false
       const checked_attribute = was_checked ? 'checked' : ''
 
-      // build out where the video previews will be stored
-      // each skeleton type has its own folder
-      const preview_folder: string = RigConfig.by_skeleton_type(this.skeleton_type)?.animation_preview_folder ?? 'error'
-      if (preview_folder === 'error') {
-        console.error('Unknown skeleton type for animation previews. Add the rig to RigConfig.ts.')
-      }
-
-      const anim_name: string = animation_clip.name
-      const theme_name: string = this.theme_manager.get_current_theme()
       const is_custom_animation = animation_clip.metadata?.source_type === 'custom-import'
-      const custom_storage_id = animation_clip.metadata?.custom_storage_id ?? ''
-      const file_path = animation_clip.metadata?.filePath ?? ''
-      const file_name = animation_clip.metadata?.fileName ?? ''
 
-      const preview_data_src_attribute = is_custom_animation
-        ? ''
-        : ` data-src="../animpreviews/${preview_folder}/${theme_name}_${anim_name}.mp4"`
+      // each skeleton type has its own folder of preview videos. custom imports have none
+      const preview_src: string | null = is_custom_animation
+        ? null
+        : AnimationPreviewVideos.preview_src(this.skeleton_type, theme_name, animation_clip.name)
+      const preview_data_src_attribute = preview_src === null ? '' : ` data-src="${preview_src}"`
 
       const custom_animation_badge_html = is_custom_animation
         ? '<span class="anim-custom-badge" title="Custom animation (Right-click for options)" aria-label="Custom animation">C</span>'
@@ -388,31 +500,23 @@ export class AnimationSearch extends EventTarget {
 
       const mirror_export_mode = animation_clip.mirror_export_mode ?? 'none'
       const mirror_toggle_label = this.get_mirror_toggle_label(mirror_export_mode)
-      const animation_entry_html = `
-        <div class="${is_custom_animation ? 'anim-custom-item' : 'anim-item'}"
-             data-animation-index="${original_index}"
-             data-selected="${was_checked ? 'true' : 'false'}"
-             data-mirror-mode="${mirror_export_mode}"
-             data-custom="${is_custom_animation ? 'true' : 'false'}"
-             data-storage-id="${custom_storage_id}"
-             data-file-path="${file_path}"
-             data-file-name="${file_name}"
-             data-animation-name="${animation_clip.name}">
-          <button class="secondary-button play anim-play-button" data-action="play-animation" data-index="${original_index}" aria-label="Play ${this.animation_name_clean(animation_clip.name)}">
+      return `
+        <div class="${is_custom_animation ? 'anim-custom-item' : 'anim-item'}" data-animation-id="${animation_clip.id}" data-selected="${was_checked ? 'true' : 'false'}" data-mirror-mode="${mirror_export_mode}">
+          <button class="secondary-button play anim-play-button" data-action="play-animation" data-animation-id="${animation_clip.id}" aria-label="Play ${this.animation_name_clean(animation_clip.name)}">
             ${custom_animation_badge_html}
             <div class="anim-preview-placeholder"${preview_data_src_attribute}></div>
           </button>
 
           <label class="styled-checkbox anim-row-checkbox">
-            <input type="checkbox" name="${animation_clip.name}" value="${original_index}" ${checked_attribute}>
-            <span class="anim-preview-label">${this.animation_name_clean(animation_clip.name)}</span>
+            <input type="checkbox" name="${animation_clip.name}" value="${animation_clip.id}" ${checked_attribute}>
+            <span class="anim-preview-label" title="${this.animation_name_clean(animation_clip.name)}">${this.animation_name_clean(animation_clip.name)}</span>
           </label>
 
           <button
             class="no-style-button anim-mirror-mode-toggle"
             type="button"
             data-action="cycle-mirror-mode"
-            data-animation-index="${original_index}"
+            data-animation-id="${animation_clip.id}"
             data-mirror-mode="${mirror_export_mode}"
             aria-label="${mirror_toggle_label}"
             title="${mirror_toggle_label}"
@@ -420,73 +524,32 @@ export class AnimationSearch extends EventTarget {
             <img src="${AnimationSearch.mirror_mode_icons[mirror_export_mode]}" alt="${mirror_toggle_label}" class="action-icon">
           </button>
         </div>`
-
-      // append the entire item HTML to the DOM element
-      this.animation_list_container.innerHTML += animation_entry_html
-    })
+    }).join('')
 
     // when searching, the results might be close but not what they want (e.g. "wall" but looking for "wall run")
     // so give them a way to request an animation at the end of the results
-    //if (filter_text.trim() !== '') {
-      this.animation_list_container.insertAdjacentHTML('beforeend', `
-        <a href="#" class="request-animation-link anim-request-tile" data-rig-type="${this.skeleton_type}">
-          <span>Not finding what you want?</span>
-          <span class="anim-request-tile-action">Request an animation</span>
-        </a>`)
-   // }
+    this.animation_list_container.innerHTML = `
+      ${rows_html}
+      <div class="no-animations-message">
+        No animations found.
+        <a href="#" class="request-animation-link" data-rig-type="${this.skeleton_type}">Request an animation</a>
+      </div>
+      <a href="#" class="request-animation-link anim-request-tile" data-rig-type="${this.skeleton_type}">
+        <span>Not finding what you want?</span>
+        <span class="anim-request-tile-action">Request an animation</span>
+      </a>`
 
-    // only so many WebM videos can be playing at the same time
+    this.animation_list_container.querySelectorAll<HTMLElement>('[data-animation-id].anim-item, [data-animation-id].anim-custom-item').forEach((row_element) => {
+      this.row_elements.set(row_element.getAttribute('data-animation-id') ?? '', row_element)
+    })
+    this.no_animations_message = this.animation_list_container.querySelector('.no-animations-message')
+    this.request_animation_tile = this.animation_list_container.querySelector('.anim-request-tile')
+
+    this.render_filtered_animations(this.filter_input?.value.toLowerCase() ?? '')
+
+    // only so many videos can be playing at the same time
     // so this is an optimization to convert only elements in the active scroll area to video elements
-    this.setup_lazy_video_loading()
-  }
-
-  /**
-   * Sets up lazy loading for video previews using Intersection Observer.
-   * Only loads video elements when their placeholders are visible in the viewport.
-   */
-  private setup_lazy_video_loading (): void {
-    if (typeof IntersectionObserver === 'undefined') {
-      return
-    }
-
-    // Only set up IntersectionObserver if the container exists
-    // any animation entry that is in view will run this code to convert it to a video element
-    const observer = new IntersectionObserver((entries: IntersectionObserverEntry[], _obs: IntersectionObserver) => {
-      entries.forEach(entry => {
-        const placeholder = entry.target as HTMLElement
-
-        // abort if animation entry is outside active viewing area (but don't unload - causes popping)
-        if (!entry.isIntersecting) {
-          return
-        }
-
-        // if element is already a video, and it is in view, don't convert
-        // it to a video again, it is ok so abort any further work
-        const existing_video = placeholder.querySelector('video')
-        if (existing_video != null) {
-          return
-        }
-
-        // element that just came into view and needs to be converted
-        // to a video element
-        const video = document.createElement('video')
-        video.className = 'anim-preview'
-        const src = placeholder.getAttribute('data-src') ?? ''
-        video.src = src
-        video.width = 100
-        video.height = 120
-        video.loop = true
-        video.muted = true
-        video.playsInline = true // tells mobile browsers to play inline instead of going fullscreen
-        video.autoplay = true
-        placeholder.innerHTML = ''
-        placeholder.appendChild(video)
-      })
-    }, { rootMargin: '300px' }) // rootMargin pre-loads videos before they scroll into view to reduce popping
-
-    // grabs all the animation list elements and tells the observer to start watching them for processing
-    const placeholders = this.animation_list_container?.querySelectorAll('.anim-preview-placeholder')
-    placeholders?.forEach(ph => { observer.observe(ph) })
+    this.preview_videos.observe_placeholders(this.animation_list_container)
   }
 
   public animation_name_clean (input: string): string {
@@ -503,27 +566,17 @@ export class AnimationSearch extends EventTarget {
 
   /**
    * Gets the list of animations that are checked to be exported
-   * @returns An array of selected animation indices.
+   * @returns An array of selected animation ids.
    */
-  public get_selected_animation_indices (): number[] {
-    return this.all_animations
-      .map((animation, index) => (animation.isChecked === true) ? index : -1)
-      .filter(index => index !== -1)
+  public get_selected_animation_ids (): string[] {
+    return this.get_selected_animations().map(animation => animation.id)
   }
 
   public get_selected_animation_export_selections (): AnimationExportSelection[] {
-    return this.all_animations
-      .map((animation, index) => {
-        if (animation.isChecked !== true) {
-          return null
-        }
-
-        return {
-          animation_index: index,
-          mirror_export_mode: animation.mirror_export_mode ?? 'none'
-        } as AnimationExportSelection
-      })
-      .filter((selection): selection is AnimationExportSelection => selection !== null)
+    return this.get_selected_animations().map((animation): AnimationExportSelection => ({
+      animation_id: animation.id,
+      mirror_export_mode: animation.mirror_export_mode ?? 'none'
+    }))
   }
 
   public get_selected_export_animation_count (): number {
@@ -548,23 +601,25 @@ export class AnimationSearch extends EventTarget {
   }
 
   public toggle_select_all_animations (): void {
-    // Check if all animations are currently selected
-    const all_selected = this.all_animations.every(animation => animation.isChecked === true)
+    // Only affect the animations currently visible after filtering,
+    // so selections hidden by the text or tag filter are left alone
+    const visible_animations = this.filtered_animations_list
+    const all_selected = visible_animations.every(animation => animation.isChecked === true)
 
     // Toggle the state: if all are selected, deselect all; otherwise, select all
     const new_state = !all_selected
-    this.all_animations.forEach(animation => {
+    visible_animations.forEach(animation => {
       animation.isChecked = new_state
     })
 
     // Update all checkboxes in the UI
-    this.update_all_checkboxes_in_ui(new_state)
+    this.update_checkboxes_in_ui(visible_animations, new_state)
 
     // Save row state to ensure inputs are synced with backing animation state
     this.save_current_row_states()
 
     // If in "selected only" mode, re-render to update the displayed animations
-    if (this.show_selected_only) {
+    if (this.view_mode === 'selected') {
       const filter_text = this.filter_input?.value.toLowerCase() ?? ''
       this.render_filtered_animations(filter_text)
     }
@@ -572,21 +627,23 @@ export class AnimationSearch extends EventTarget {
     // Emit event to notify that export options have changed
     this.custom_event = new CustomEvent('export-options-changed', {
       detail: {
-        selectedAnimations: this.get_selected_animation_indices(),
+        selectedAnimations: this.get_selected_animation_ids(),
         exportAnimationCount: this.get_selected_export_animation_count()
       }
     })
     this.dispatchEvent(this.custom_event)
   }
 
-  private update_all_checkboxes_in_ui (checked_state: boolean): void {
-    if (this.animation_list_container === null) {
-      return
-    }
-
-    const checkboxes = this.animation_list_container.querySelectorAll('input[type="checkbox"]')
-    checkboxes.forEach((checkbox) => {
-      (checkbox as HTMLInputElement).checked = checked_state
+  // filtered-out rows stay in the DOM, so only touch the rows for the given animations
+  private update_checkboxes_in_ui (animations: AnimationWithState[], checked_state: boolean): void {
+    animations.forEach((animation) => {
+      const row_element = this.row_elements.get(animation.id)
+      const checkbox = row_element?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+      if (row_element === undefined || checkbox === null || checkbox === undefined) {
+        return
+      }
+      checkbox.checked = checked_state
+      row_element.setAttribute('data-selected', checked_state ? 'true' : 'false')
     })
   }
 }

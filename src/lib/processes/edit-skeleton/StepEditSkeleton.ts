@@ -1,10 +1,11 @@
+import { type WeightPaintManager } from '../weight-painting/WeightPaintManager.ts'
+import { type ManualWeightOverrides } from '../weight-painting/interfaces/ManualWeightOverrides'
+import { WeightPaintEditTools } from '../weight-painting/WeightPaintEditTools.ts'
 import { UI } from '../../UI.ts'
 import { Generators } from '../../Generators.ts'
 import { Utility } from '../../Utilities.ts'
 import { UndoRedoSystem } from './UndoRedoSystem.ts'
 import { PreviewPlaneManager } from './PreviewPlaneManager.ts'
-import { ArmPlaneManager } from './ArmPlaneManager.ts'
-import { ArmWeightCorrector } from '../../solvers/ArmWeightCorrector.ts'
 import { IndependentBoneMovement } from './IndependentBoneMovement.ts'
 import { ModalDialog } from '../../ModalDialog.ts'
 import {
@@ -14,6 +15,7 @@ import {
   Skeleton,
   type Scene,
   type Bone,
+  type Intersection,
   BufferGeometry,
   PointsMaterial,
   Points,
@@ -46,6 +48,13 @@ export class StepEditSkeleton extends EventTarget {
   private skinning_algorithm: string | null = null
   private show_debug: boolean = true
 
+  /** Weight painting tools shown while positioning the joints. */
+  public readonly weight_paint_tools = new WeightPaintEditTools()
+
+  public get weight_paint_manager (): WeightPaintManager {
+    return this.weight_paint_tools.manager
+  }
+
   private currently_selected_bone: Bone | null = null
 
   private joint_hover_point: Object3D | null = null
@@ -55,16 +64,10 @@ export class StepEditSkeleton extends EventTarget {
   private enable_head_weight_correction: boolean = false
   private head_weight_correction_height: number = 1.4 // default
 
-  // Arm plane state. The offset is relative to the shoulder joint's X position,
-  // so it has to match the default in create.html's slider.
-  private enable_arm_plane_correction: boolean = false
-  private arm_plane_offset: number = 0.0
-
   private readonly joint_texture = new TextureLoader().load('/images/skeleton-joint-point.png')
 
   private _added_event_listeners: boolean = false
   private readonly preview_plane_manager: PreviewPlaneManager = PreviewPlaneManager.getInstance()
-  private readonly arm_plane_manager: ArmPlaneManager = new ArmPlaneManager()
   public readonly independent_bone_movement: IndependentBoneMovement = new IndependentBoneMovement()
 
   // UI elements specific for this area
@@ -75,6 +78,15 @@ export class StepEditSkeleton extends EventTarget {
     super()
     this.ui = UI.getInstance()
     this.undo_redo_system = new UndoRedoSystem(50) // Store up to 50 undo states
+
+    // the paint tools own their state, but the engine listens on this step
+    this.weight_paint_tools.addEventListener('weightPaintModeChanged', (event) => {
+      const detail = (event as CustomEvent<{ enabled: boolean }>).detail
+      this.dispatchEvent(new CustomEvent('weightPaintModeChanged', { detail }))
+    })
+    this.weight_paint_tools.addEventListener('weightPaintChanged', () => {
+      this.dispatchEvent(new CustomEvent('weightPaintChanged'))
+    })
   }
 
   /**
@@ -125,38 +137,23 @@ export class StepEditSkeleton extends EventTarget {
       }
     }
 
-    // only human skeletons have the arm plane correction option
-    if (this.ui.dom_use_arm_plane_container != null) {
-      if (skeleton_type === SkeletonType.Human) {
-        this.ui.dom_use_arm_plane_container.style.display = 'block'
-      } else {
-        this.ui.dom_use_arm_plane_container.style.display = 'none'
-        this.enable_arm_plane_correction = false // force setting to false in case it was enabled before
-      }
+    // T-pose / A-pose tips only apply to the human skeleton
+    if (this.ui.dom_model_pose_instructions != null) {
+      this.ui.dom_model_pose_instructions.style.display = skeleton_type === SkeletonType.Human ? 'block' : 'none'
     }
 
     this.update_skeleton_template_image(skeleton_type)
 
     // show/hide settings for the head correct depending on if it is checked
     this.show_preview_plane_options()
-    this.show_arm_plane_options()
   }
 
   private update_skeleton_template_image(skeleton_type: SkeletonType): void {
     // figure out where the template image URL is at from the Rig Config
     const rig_config_entry = RigConfig.all.find(entry => entry.skeleton_type === skeleton_type)
 
-    // update DOM element background image
     this.dom_template_image = document.getElementById('skeleton-template-image')
     if (this.dom_template_image !== null && rig_config_entry !== undefined) {
-      this.dom_template_image.style.width = '250px'
-      this.dom_template_image.style.height = '220px'
-      this.dom_template_image.style.backgroundImage = `url(${ rig_config_entry.skeleton_template_image_url  })`
-      this.dom_template_image.style.backgroundSize = 'contain'
-      this.dom_template_image.style.backgroundRepeat = 'no-repeat'
-      this.dom_template_image.style.backgroundPosition = 'center'
-      this.dom_template_image.style.cursor = 'pointer'
-
       // Remove existing click handler to avoid duplicates
       this.dom_template_image.onclick = null
 
@@ -172,6 +169,8 @@ export class StepEditSkeleton extends EventTarget {
   }
 
   public begin (main_scene: Scene, skeleton_type: SkeletonType): void {
+    this._current_skeleton_type = skeleton_type
+    this.weight_paint_tools.begin(this.threejs_skeleton.bones)
     this.update_ui_options_on_begin(skeleton_type)
 
     // show UI elements for editing mesh
@@ -223,56 +222,6 @@ export class StepEditSkeleton extends EventTarget {
     )
 
     this.initialize_preview_plane(main_scene)
-    this.initialize_arm_plane(main_scene)
-  }
-
-  private initialize_arm_plane (main_scene: Scene): void {
-    this.arm_plane_manager.initialize(main_scene)
-
-    // off by default, but can be enabled if we navigate back to the step
-    this.arm_plane_manager.set_visibility(this.enable_arm_plane_correction)
-    this.refresh_arm_plane_position()
-
-    // set default value (and label) for arm plane offset on UI
-    if (this.ui.dom_arm_plane_offset_input !== null && this.ui.dom_arm_plane_offset_label !== null) {
-      this.ui.dom_arm_plane_offset_input.value = this.arm_plane_offset.toString()
-      this.ui.dom_arm_plane_offset_label.textContent = this.format_arm_plane_offset_label()
-    }
-
-    // the checkbox is forced off for non-human rigs, so keep the DOM in sync
-    // with our state instead of leaving a checked box next to a hidden slider
-    if (this.ui.dom_arm_plane_checkbox !== null) {
-      this.ui.dom_arm_plane_checkbox.checked = this.enable_arm_plane_correction
-    }
-  }
-
-  /**
-   * The offset is a decimal in scene units, but a percentage reads better on a
-   * range this small (-0.10 to 0.10 shows as -10.0% to 10.0%). One decimal
-   * place so the slider's 0.001 step is actually visible in the label.
-   */
-  private format_arm_plane_offset_label (): string {
-    return `${(this.arm_plane_offset * 100).toFixed(1)}%`
-  }
-
-  /**
-   * Move the arm planes to wherever the shoulder joint currently is, plus the
-   * user's offset. The solver derives its plane the same way at skin time, so
-   * what the user sees here is what actually gets applied.
-   */
-  private refresh_arm_plane_position (): void {
-    const bones = this.threejs_skeleton.bones
-    if (bones.length === 0) { return }
-
-    const anchor_x = ArmWeightCorrector.shoulder_anchor_x(bones)
-    if (anchor_x === null) { return } // no arm bones on this rig
-
-    const shoulder_bone = ArmWeightCorrector.find_shoulder_bone(bones)
-    const shoulder_position = shoulder_bone === undefined
-      ? new Vector3()
-      : Utility.world_position_from_object(shoulder_bone)
-
-    this.arm_plane_manager.update_position(anchor_x + this.arm_plane_offset, shoulder_position.y, shoulder_position.z)
   }
 
   private initialize_preview_plane (main_scene: Scene): void {
@@ -295,14 +244,19 @@ export class StepEditSkeleton extends EventTarget {
   }
 
   private update_bind_button_text (): void {
-    if (this.show_debug && this.ui.dom_bind_pose_button !== null) {
+    if (this.ui.dom_bind_pose_button === null) { return }
+
+    if (this.ui.dom_enable_weight_paint_step?.checked === true) {
+      this.ui.dom_bind_pose_button.innerHTML = 'Weight painting &nbsp;&#x203a;'
+      return
+    }
+
+    if (this.show_debug) {
       this.ui.dom_bind_pose_button.innerHTML = 'Test Skinning Algorithm &nbsp;&#x203a;'
       return
     }
 
-    if (this.ui.dom_bind_pose_button !== null) {
-      this.ui.dom_bind_pose_button.innerHTML = 'Finish &nbsp;&#x203a;'
-    }
+    this.ui.dom_bind_pose_button.innerHTML = 'Finish &nbsp;&#x203a;'
   }
 
   public show_debugging (): boolean {
@@ -420,30 +374,55 @@ export class StepEditSkeleton extends EventTarget {
     return this.head_weight_correction_height
   }
 
-  /**
-   * Toggle the arm plane correction and the planes that visualize it
-   */
-  public set_use_arm_plane_correction (is_enabled: boolean): void {
-    this.enable_arm_plane_correction = is_enabled
-    this.arm_plane_manager.set_visibility(is_enabled)
-    this.refresh_arm_plane_position()
+  public manual_weight_overrides (): ManualWeightOverrides {
+    return this.weight_paint_tools.overrides_for_skin()
   }
 
-  public use_arm_plane_correction (): boolean {
-    return this.enable_arm_plane_correction
+  public set_weight_paint_available (available: boolean): void {
+    this.weight_paint_tools.set_available(available)
   }
 
-  /**
-   * Set how far the arm plane sits from the shoulder joint
-   * @param offset Distance along X to add to the shoulder joint position
-   */
-  public set_arm_plane_offset (offset: number): void {
-    this.arm_plane_offset = offset
-    this.refresh_arm_plane_position()
+  public is_weight_painting_enabled (): boolean {
+    return this.weight_paint_tools.is_enabled()
   }
 
-  public get_arm_plane_offset (): number {
-    return this.arm_plane_offset
+  public set_weight_painting_enabled (enabled: boolean): void {
+    const was_enabled = this.weight_paint_tools.is_enabled()
+    this.weight_paint_tools.set_enabled(enabled)
+    if (enabled && !was_enabled && this.weight_paint_tools.is_enabled()) {
+      this.set_currently_selected_bone(null)
+    }
+  }
+
+  public begin_weight_paint_stroke (): void {
+    this.weight_paint_tools.begin_stroke()
+  }
+
+  public end_weight_paint_stroke (): void {
+    this.weight_paint_tools.end_stroke()
+  }
+
+  /** Breaks the drag sweep when the pointer leaves the mesh. */
+  public reset_weight_paint_dab_path (): void {
+    this.weight_paint_tools.reset_dab_path()
+  }
+
+  /** Paints (or smooths) the selected bone under the brush. */
+  public paint_weights (intersection: Intersection, camera: PerspectiveCamera): void {
+    this.weight_paint_tools.paint(intersection, camera)
+  }
+
+  public undo_weight_paint_stroke (): void {
+    this.weight_paint_tools.undo_stroke()
+  }
+
+  public clear_weight_paint (): void {
+    this.weight_paint_tools.clear()
+  }
+
+  /** Used when a different model is loaded, since vertex indices no longer match. */
+  public reset_weight_paint_overrides (): void {
+    this.weight_paint_tools.reset()
   }
 
   public add_event_listeners (): void {
@@ -494,6 +473,10 @@ export class StepEditSkeleton extends EventTarget {
       this.update_bind_button_text()
     })
 
+    this.ui.dom_enable_weight_paint_step?.addEventListener('change', () => {
+      this.update_bind_button_text()
+    })
+
     // Add undo/redo button event listeners
     this.ui.dom_undo_button?.addEventListener('click', () => {
       this.undo_bone_transformation()
@@ -529,41 +512,11 @@ export class StepEditSkeleton extends EventTarget {
         this.ui.dom_preview_plane_height_label.textContent = this.head_weight_correction_height.toFixed(2)
       }
     })
-
-    // Add arm plane event listeners
-    this.ui.dom_arm_plane_checkbox?.addEventListener('change', (event) => {
-      const target = event.target as HTMLInputElement
-      this.set_use_arm_plane_correction(target.checked)
-
-      this.show_arm_plane_options()
-    })
-
-    this.ui.dom_arm_plane_offset_input?.addEventListener('input', (event) => {
-      const target = event.target as HTMLInputElement
-      const offset = parseFloat(target.value)
-      this.set_arm_plane_offset(isNaN(offset) ? 0.00 : offset)
-
-      // Update the label to show current value
-      if (this.ui.dom_arm_plane_offset_label !== null) {
-        this.ui.dom_arm_plane_offset_label.textContent = this.format_arm_plane_offset_label()
-      }
-    })
-
-    // keep the arm planes anchored to the shoulder joint when bones get moved
-    this.addEventListener('skeletonTransformed', () => {
-      this.refresh_arm_plane_position()
-    })
   }
 
   private show_preview_plane_options (): void {
     if (this.ui.dom_preview_plane_setting_container !== null) {
       this.ui.dom_preview_plane_setting_container.style.display = this.use_head_weight_correction() ? 'flex' : 'none'
-    }
-  }
-
-  private show_arm_plane_options (): void {
-    if (this.ui.dom_arm_plane_setting_container !== null) {
-      this.ui.dom_arm_plane_setting_container.style.display = this.use_arm_plane_correction() ? 'flex' : 'none'
     }
   }
 
@@ -617,22 +570,13 @@ export class StepEditSkeleton extends EventTarget {
     if (this.ui.dom_preview_plane_height_input !== null) {
       this.ui.dom_preview_plane_height_input.removeEventListener('input', () => {})
     }
-
-    // Remove arm plane event listeners
-    if (this.ui.dom_arm_plane_checkbox !== null) {
-      this.ui.dom_arm_plane_checkbox.removeEventListener('change', () => {})
-    }
-
-    if (this.ui.dom_arm_plane_offset_input !== null) {
-      this.ui.dom_arm_plane_offset_input.removeEventListener('input', () => {})
-    }
   }
 
   public cleanup_on_exit_step (): void {
+    this.set_weight_painting_enabled(false)
     this.remove_event_listeners()
     this.clear_hover_point_if_exists()
     this.remove_preview_plane()
-    this.arm_plane_manager.cleanup()
   }
 
   /**

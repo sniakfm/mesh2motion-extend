@@ -22,17 +22,18 @@ export class MarketingBootstrap {
   }
 
   private change_active_skeleton (active_dom_button: HTMLElement): void {
-    // remove the active classes from all buttons in .model-selection-section
-    const model_buttons = document.querySelectorAll('.model-selection-section button')
+    const model_buttons = document.querySelectorAll('#skeleton-buttons button')
     model_buttons.forEach((button) => {
       button.classList.remove('active-button')
+      button.setAttribute('aria-pressed', 'false')
     })
 
     active_dom_button.classList.add('active-button')
+    active_dom_button.setAttribute('aria-pressed', 'true')
   }
 
   public setup_model_buttons (): void {
-    const model_section = document.querySelector('.model-selection-section')
+    const model_section = document.querySelector('#skeleton-buttons')
     if (model_section === null) return
 
     model_section.innerHTML = ''
@@ -48,7 +49,7 @@ export class MarketingBootstrap {
         // if we previously swapped a variation model into scene, clear it first
         this.mesh2motion_engine.animations_listing_step.clear_variation_model_from_scene()
         this.mesh2motion_engine.load_model_step.clear_loaded_model_data()
-        this.mesh2motion_engine.load_model_step.load_model_file('../' + rig.model_file, 'glb')
+        this.mesh2motion_engine.load_model_step.load_model_file('../' + rig.model_file, 'glb', true)
         this.skeleton_type = rig.skeleton_type
         this.change_active_skeleton(model_button)
         this.model_variation_switcher.update_for_rig(rig.skeleton_type)
@@ -109,7 +110,7 @@ export class MarketingBootstrap {
 
     // need to automatically finish the edit skeleton step and move onto the next step
     this.mesh2motion_engine.load_skeleton_step.addEventListener('skeletonLoaded', () => {
-      this.mesh2motion_engine.animations_listing_step.set_animations_file_path('../animations/')
+      this.mesh2motion_engine.animations_listing_step.set_static_root_path('../')
       this.mesh2motion_engine.process_step_changed(ProcessStep.BindPose)
     })
   }

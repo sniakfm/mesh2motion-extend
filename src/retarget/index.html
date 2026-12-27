@@ -12,6 +12,7 @@
         <link rel="stylesheet" href="../animation-player.css" crossorigin="anonymous" />
         <link rel="stylesheet" href="../settings-dropdown.css" crossorigin="anonymous" />
         <link rel="stylesheet" href="./retarget.css" crossorigin="anonymous" />
+        <link rel="stylesheet" href="../lib/processes/animations-listing/props/props.css" crossorigin="anonymous" />
 
         <link rel="stylesheet" href="../dialog.css" crossorigin="anonymous" />
         <link rel="stylesheet" href="../offline.css" crossorigin="anonymous" />
@@ -27,6 +28,7 @@
             <a href="/">Explore</a>
             <a href="/create.html" >Use Your Model</a>
             <span class="active-nav-item">Use Your Rigged Model</span>
+            <a href="/composer/index.html">Remix</a>
         </div>
 
         <div style="display: inline-flex; align-items: center;">
@@ -42,29 +44,7 @@
                 <h1>Bring your own rigged model</h1>
 
                 <div style="max-width: 30rem;">
-                    <div style="
-                            padding: 0.5rem;
-                            margin: 0;
-                            border: 2px solid #dbff66;
-                            width: 100%;
-                            display: flex;
-                            gap: 0.5rem;
-                            justify-content: center;
-                        ">
-
-                        <span data-tippy-content="This feature is still being developed. The main stable workflow is to use a Mesh2Motion rig that you 'skin' in another application like Blender. Mixamo skeletons supported as long as there is only 1 skeleton in the file." >
-                            <span class="button-icon-group">
-                                <span>Experimental</span>
-                               
-                                <img src="../images/icons/help.svg" alt="Help" width="20" height="20" />
-
-                            </span>
-                        </span>
-
-                        <a id="m2m-model-github-link" style="font-size: 1rem" target="_blank" href="https://github.com/Mesh2Motion/mesh2motion-assets/tree/main/rigs">View M2M rigs from GitHub.</a>
-                    </div>
-
-                    <p style="margin: 0; margin-top: 1rem;">Import your rig and map the bones to continue.</p>
+                    <p style="margin: 0;">Import your rig and map the bones to continue. <a id="m2m-model-github-link" target="_blank" href="https://github.com/Mesh2Motion/mesh2motion-assets/tree/main/rigs">View M2M rigs from GitHub.</a></p>
                 </div>
 
                 <div style="display: flex; flex-direction: row; gap: 1rem; margin-top: 1rem;">
@@ -178,6 +158,10 @@
                     <!-- Select all / Deselect all button and animation count -->
                     <div style="display: flex; gap: 1rem; align-items: center; margin-top: 0.5rem; justify-content: space-between;">
                         <button id="toggle-select-all-animations" class="secondary-button">Select All</button>
+                        <button id="animation-tag-filter-button" class="secondary-button" data-tippy-content="Filter by tag" aria-label="Filter by tag" style="display: none">
+                            <img src="../images/icons/tag.svg" alt="" width="20" height="20" />
+                            <span id="animation-tag-filter-count" style="display: none">0</span>
+                        </button>
 
 
                         <div id="animation-listing-count" style="white-space: nowrap;">0 animations</div>
@@ -199,10 +183,10 @@
                     <div id="arm-extension-mount"></div>
 
                     <div style="display: flex; gap: 0.5rem; align-items: center; justify-content: flex-end; margin-top: 1rem;">
-                        <button class="secondary-button" id="import-animations-button" data-tippy-content="Import GLB animations. Only Mesh2Motion rigs are supported at this time." aria-label="Import GLB animations. Only Mesh2Motion rigs are supported at this time.">
+                        <button class="secondary-button" id="import-animations-button" data-tippy-content="Import GLB or FBX animations. Mesh2Motion rigs are supported, and Mixamo animations can be retargeted onto the Human rig." aria-label="Import GLB or FBX animations. Mesh2Motion rigs are supported, and Mixamo animations can be retargeted onto the Human rig.">
                             <img src="../images/icons/upload.svg" alt="Upload" width="20" height="20" />
                         </button>
-                        <input id="import-animations-input" type="file" accept=".glb" multiple style="display:none" />
+                        <input id="import-animations-input" type="file" accept=".glb,.fbx" multiple style="display:none" />
 
                         <button class="no-style-button" id="back_to_bone_map_button" >&#x2039; Back</button>
 
@@ -216,6 +200,22 @@
                
             </span>
 
+        </div>
+
+        <!-- floating props toggle and panel docked to the left of the tool panel -->
+        <div id="props-dock" style="display: none">
+            <button class="secondary-button" id="props-toggle-button" aria-expanded="false" aria-controls="props-panel" data-tippy-content="Attach props to the hands" aria-label="Attach props to the hands">
+                <img src="../images/icons/props.svg" alt="Props" width="32" height="32" />
+                Props
+            </button>
+            <div id="props-panel" class="props-panel" role="region" aria-label="Props" hidden>
+                <div id="props-left-hand" class="prop-picker"></div>
+                <div id="props-right-hand" class="prop-picker"></div>
+                <button class="secondary-button" id="props-close-button" data-tippy-content="Close props" aria-label="Close props">
+                    <img src="../images/icons/props.svg" alt="" width="32" height="32" />
+                    Props
+                </button>
+            </div>
         </div>
 
         <div id="animation-player-mount"></div>

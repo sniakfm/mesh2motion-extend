@@ -1,6 +1,7 @@
 import { UI } from '../../UI.ts'
 import { ModelZipLoader } from './ModelZipLoader.ts'
-import { CustomFBXLoader, type FBXResults } from './CustomFBXLoader.ts'
+import { CustomFBXLoader } from './CustomFBXLoader.ts'
+import { type FBXResults } from './interfaces/FBXResults'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { DOMUtilities } from '../../DOMUtilities.ts'
 
@@ -10,7 +11,9 @@ import { BufferGeometry, Group, type Material, type Object3D } from 'three'
 import { ModalDialog } from '../../ModalDialog.ts'
 import { Utility } from '../../Utilities.ts'
 import { ModelCleanupUtility } from './ModelCleanupUtility.ts'
-import { ModelAnalysisReport, type ModelImportAnalysis, type SceneSnapshot } from './ModelAnalysisReport.ts'
+import { ModelAnalysisReport } from './ModelAnalysisReport.ts'
+import { type ModelImportAnalysis } from './interfaces/ModelImportAnalysis'
+import { type SceneSnapshot } from './interfaces/SceneSnapshot'
 import { PlatformUtils } from '../../PlatformUtils.ts'
 
 // Note: EventTarget is a built-ininterface and do not need to import it
@@ -45,6 +48,10 @@ export class StepLoadModel extends EventTarget {
 
   // controls whether to preserve all objects (bones, lights, etc.) or strip to meshes only
   private preserve_skinned_mesh: boolean = false
+
+  // the reference models in the drop-down are authored at the exact size of their skeleton
+  // template, so scaling them on import would leave the template misaligned (e.g. the 2.1m kaiju)
+  private is_reference_model: boolean = false
 
   // for debugging, let's count these to help us test performance things better
   vertex_count = 0
@@ -120,15 +127,8 @@ export class StepLoadModel extends EventTarget {
       // handle file upload
       this.ui.dom_upload_model_button.addEventListener('change', (event: Event) => {
         const file = event.target.files[0]
-        const file_extension: string = Utility.get_file_extension(file.name)
-        this.source_file_name = file.name
-
-        const reader = new FileReader()
-        reader.readAsDataURL(file)
-        reader.onload = () => {
-          console.log('File reader loaded', reader)
-          this.load_model_file(reader.result, file_extension)
-        }
+        if (file === undefined) return
+        this.load_uploaded_file(file)
       })
 
       // iOS has a weird issue with accepted file extensions, so we need to just
@@ -137,6 +137,8 @@ export class StepLoadModel extends EventTarget {
         this.ui.dom_upload_model_button.setAttribute('accept', '*/*')
       }
     }
+
+    this.add_drop_zone_event_listeners()
 
     if (this.ui.dom_load_model_debug_checkbox !== null) {
       this.ui.dom_load_model_debug_checkbox.addEventListener('change', (event: Event) => {
@@ -154,9 +156,54 @@ export class StepLoadModel extends EventTarget {
           const file_name = model_selection.options[model_selection.selectedIndex].value
           const file_extension: string = Utility.get_file_extension(file_name)
           this.source_file_name = file_name.split('/').pop() ?? file_name
-          this.load_model_file(file_name, file_extension)
+          this.load_model_file(file_name, file_extension, true)
         }
       })
+    }
+  }
+
+  private add_drop_zone_event_listeners (): void {
+    const drop_zone = document.querySelector<HTMLElement>('#model-drop-zone')
+    if (drop_zone === null) return
+
+    drop_zone.addEventListener('dragover', (event: DragEvent) => {
+      event.preventDefault()
+      drop_zone.classList.add('drag-over')
+    })
+
+    drop_zone.addEventListener('dragleave', () => {
+      drop_zone.classList.remove('drag-over')
+    })
+
+    drop_zone.addEventListener('drop', (event: DragEvent) => {
+      event.preventDefault()
+      drop_zone.classList.remove('drag-over')
+
+      const file = event.dataTransfer?.files[0]
+      if (file === undefined) return
+      this.load_uploaded_file(file)
+    })
+
+    // a file dropped outside the drop zone would make the browser navigate away
+    // and open it, which loses all progress. swallow those drops instead
+    window.addEventListener('dragover', (event: DragEvent) => { event.preventDefault() })
+    window.addEventListener('drop', (event: DragEvent) => { event.preventDefault() })
+  }
+
+  private load_uploaded_file (file: File): void {
+    const file_extension: string = Utility.get_file_extension(file.name).toLowerCase()
+    if (!['glb', 'fbx', 'zip'].includes(file_extension)) {
+      new ModalDialog('Unsupported file type', 'Please use a GLB, FBX, or ZIP (GLTF+BIN) file.').show()
+      return
+    }
+
+    this.source_file_name = file.name
+
+    const reader = new FileReader()
+    reader.readAsDataURL(file)
+    reader.onload = () => {
+      console.log('File reader loaded', reader)
+      this.load_model_file(reader.result, file_extension)
     }
   }
 
@@ -200,7 +247,10 @@ export class StepLoadModel extends EventTarget {
     this.preserve_skinned_mesh = preserve
   }
 
-  public load_model_file (model_file_path: string | ArrayBuffer | null, file_extension: string): void {
+  public load_model_file (model_file_path: string | ArrayBuffer | null, file_extension: string,
+    is_reference_model: boolean = false): void {
+    this.is_reference_model = is_reference_model
+
     // only the FBX loader can flag this, so clear it here or a previous broken FBX
     // would keep forcing the fallback material onto every model loaded after it
     this.mesh_has_broken_material = false
@@ -349,7 +399,9 @@ export class StepLoadModel extends EventTarget {
 
     // Some objects come in very large, which makes it harder to work with
     // scale everything down to a max height. mutate the clean scene object
-    ModelCleanupUtility.scale_model_on_import_if_extreme(clean_scene_with_only_models)
+    if (!this.is_reference_model) {
+      ModelCleanupUtility.scale_model_on_import_if_extreme(clean_scene_with_only_models)
+    }
 
     // preserved skinned meshes shouldn't be breaking apart mesh data
     // breaking apart skinned meshes converts it to a regular mesh which we don't want.

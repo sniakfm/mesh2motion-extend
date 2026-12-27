@@ -3,25 +3,23 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { FBXExporter } from '@comfyorg/fbx-exporter-three'
 import { AnimationRetargetService } from '../AnimationRetargetService'
 import { AnimationUtility } from '../../lib/processes/animations-listing/AnimationUtility'
-import { type AnimationExportSelection } from '../../lib/processes/animations-listing/interfaces/AnimationExportSelection'
-import { type DownloadSettings, ExportContents, ExportFormat, type FbxExportPreset } from '../../lib/processes/export-to-file/DownloadSettings'
+import { type AnimationClipExportSelection } from '../../lib/processes/animations-listing/interfaces/AnimationExportSelection'
+import { type DownloadSettings, ExportContents, ExportFormat, type FbxExportPreset, fbx_export_axis_overrides } from '../../lib/processes/export-to-file/DownloadSettings'
 import { ExportBoneNamingService } from '../../lib/processes/export-to-file/ExportBoneNamingService'
 import { ExportHierarchyService } from '../../lib/processes/export-to-file/ExportHierarchyService'
 import { ExportAnimationCleanupService } from '../../lib/processes/export-to-file/ExportAnimationCleanupService'
 import { GlbSkinCleanupService } from '../../lib/processes/export-to-file/GlbSkinCleanupService'
 import { FbxTextureCompatibilityService } from '../../lib/processes/export-to-file/FbxTextureCompatibilityService'
+import { PropsExportFilter } from '../../lib/processes/animations-listing/props/PropsExportFilter'
 
 export class StepExportRetargetedAnimations extends EventTarget {
   public animation_clips_to_export: AnimationClip[] = []
   private readonly fbx_exporter: FBXExporter = new FBXExporter()
 
-  public set_animation_clips_to_export (all_animations_clips: AnimationClip[], export_selections: AnimationExportSelection[]): void {
+  public set_animation_clips_to_export (export_selections: AnimationClipExportSelection[]): void {
     this.animation_clips_to_export = []
     export_selections.forEach((selection) => {
-      const source_clip: AnimationClip | undefined = all_animations_clips[selection.animation_index]
-      if (source_clip === undefined) {
-        return
-      }
+      const source_clip: AnimationClip = selection.clip
 
       if (selection.mirror_export_mode === 'none') {
         this.animation_clips_to_export.push(source_clip.clone())
@@ -73,6 +71,7 @@ export class StepExportRetargetedAnimations extends EventTarget {
 
     const skeleton_only = download_settings.export_contents() === ExportContents.Skeleton
     const objects_to_export: Object3D[] = ExportHierarchyService.collect_objects_to_export(skinned_meshes, skeleton_only)
+    const restore_props = skeleton_only ? PropsExportFilter.detach_props(objects_to_export) : () => {}
 
     // The base animation data can contain tracks for joints the target skeleton does not
     // have, and keyframe times can contain float32 duplicates that glTF validators reject.
@@ -104,6 +103,7 @@ export class StepExportRetargetedAnimations extends EventTarget {
         }
       })
 
+      restore_props()
       restore_bone_names()
     }
   }
@@ -168,6 +168,7 @@ export class StepExportRetargetedAnimations extends EventTarget {
     try {
       const result = await this.fbx_exporter.parseAsync(exported_scene, {
         preset: fbx_export_preset,
+        ...fbx_export_axis_overrides(fbx_export_preset),
         includeAnimations: true,
         animations: animations_to_export,
         onlyVisible: false,
